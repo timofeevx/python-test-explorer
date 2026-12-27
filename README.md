@@ -2,7 +2,7 @@
 
 A `pytest` test explorer panel for local projects in **Orca** (`>=1.4.323`) on macOS.
 
-<p align="left">
+<p align="center">
   <img src="docs/preview.png" alt="Python Test Explorer panel" width="340" />
 </p>
 
