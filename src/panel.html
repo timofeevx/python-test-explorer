@@ -1,0 +1,1925 @@
+<!doctype html>
+<meta charset="utf-8" />
+<style>
+  * {
+    box-sizing: border-box;
+  }
+  :root {
+    color-scheme: dark;
+    --bg: var(--orca-card, var(--orca-background, #171717));
+    --surface: var(--orca-background, #0a0a0a);
+    --popover: var(--orca-popover, var(--bg));
+    --fg: var(--orca-card-foreground, var(--orca-foreground, #e5e5e5));
+    --muted: var(--orca-muted-foreground, #a3a3a3);
+    --line: var(--orca-border, #2e2e2e);
+    --input-line: var(--orca-input, var(--line));
+    --hover: var(--orca-muted, var(--orca-accent, #262626));
+    --focus: var(--orca-ring, #6495ed);
+    --danger: var(--orca-destructive, #ff6568);
+  }
+  .light {
+    color-scheme: light;
+  }
+  body {
+    margin: 0;
+    padding: 8px 10px;
+    color: var(--fg);
+    background: var(--bg);
+    font: 12px var(--orca-font-sans, system-ui);
+    line-height: 1.4;
+  }
+  button,
+  select,
+  input {
+    color: inherit;
+    font: inherit;
+    min-width: 0;
+  }
+  button,
+  select,
+  input:not([type="checkbox"]) {
+    border: 1px solid var(--input-line);
+    border-radius: 6px;
+    background: transparent;
+    padding: 4px 8px;
+  }
+  button,
+  .bar,
+  label,
+  .row,
+  .actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+  button {
+    cursor: pointer;
+    justify-content: center;
+    font-weight: 500;
+  }
+  button:hover:not(:disabled),
+  button[aria-expanded="true"].settings {
+    background: var(--hover);
+  }
+  button:disabled {
+    opacity: 0.45;
+    cursor: default;
+  }
+  button.loading:disabled {
+    opacity: 1;
+    cursor: wait;
+  }
+  .spinner {
+    width: 14px;
+    height: 14px;
+    border: 2px solid var(--muted);
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .spinner {
+      animation: none;
+    }
+  }
+  button.primary {
+    background: var(--orca-primary, #eee);
+    color: var(--orca-primary-foreground, #222);
+    border-color: transparent;
+  }
+  button.primary:hover:not(:disabled) {
+    background: var(--orca-primary, #eee);
+    opacity: 0.87;
+  }
+  svg {
+    width: 15px;
+    height: 15px;
+    flex: none;
+  }
+  button.icon {
+    padding: 3px;
+    border: 0;
+    background: transparent;
+    flex: none;
+    width: 24px;
+    height: 24px;
+  }
+  button.icon:hover:not(:disabled) {
+    background: color-mix(in srgb, currentColor 13%, transparent);
+  }
+  :focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: -2px;
+  }
+  .bar {
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+  }
+  .test-controls > div {
+    display: flex;
+    flex: 1 1 auto;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-width: 0;
+  }
+  .test-controls button,
+  .selection-controls button {
+    flex: 1 0 auto;
+    max-width: 100%;
+    font-size: 12px;
+    padding: 5px 6px;
+    gap: 4px;
+  }
+  .spread {
+    justify-content: space-between;
+  }
+  .top-bar {
+    flex-wrap: nowrap;
+    gap: 8px;
+  }
+  .top-status {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex: 1;
+    min-width: 0;
+  }
+  button.icon.update {
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    border: 1px solid var(--input-line);
+    border-radius: 6px;
+  }
+  button.icon.update.spinning svg {
+    animation: spin 0.9s linear infinite;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    button.icon.update.spinning svg {
+      animation: none;
+    }
+  }
+  #settings {
+    padding: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--surface) 45%, transparent);
+    margin-bottom: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 11px;
+  }
+  .settings-group {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+  .settings-group + .settings-group {
+    padding-top: 11px;
+    border-top: 1px solid var(--line);
+  }
+  .field-title {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--muted);
+    user-select: text;
+    cursor: default;
+  }
+  .settings-check {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin-top: 2px;
+    cursor: pointer;
+  }
+  .folder-row {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+  }
+  .folder-row input {
+    flex: 1;
+  }
+  .combo {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+  }
+  .combo input {
+    width: 100%;
+    padding-right: 26px;
+  }
+  .select-trigger {
+    width: 100%;
+    justify-content: space-between;
+    font-weight: 400;
+    background: var(--surface);
+    text-align: left;
+  }
+  .select-trigger span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .select-trigger svg {
+    color: var(--muted);
+  }
+  .combo-toggle {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 22px;
+    height: 22px;
+    color: var(--muted);
+  }
+  .select-trigger[aria-expanded="true"] svg,
+  .combo-toggle[aria-expanded="true"] svg {
+    transform: rotate(180deg);
+  }
+  .combo-menu {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 20;
+    max-height: 220px;
+    overflow-y: auto;
+    padding: 4px;
+    border: 1px solid var(--input-line);
+    border-radius: 7px;
+    background: var(--popover);
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .light .combo-menu {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.12);
+  }
+  .combo-item {
+    width: 100%;
+    border: 0;
+    border-radius: 5px;
+    padding: 5px 7px;
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 1px;
+    font-weight: 400;
+  }
+  .combo-item:hover,
+  .combo-item.active {
+    background: var(--hover);
+  }
+  .combo-item-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-weight: 500;
+  }
+  .combo-item-head span:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .combo-check {
+    flex: none;
+    color: var(--focus);
+    font-size: 12px;
+  }
+  .combo-item-path {
+    font-size: 11px;
+    color: var(--muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  input:not([type="checkbox"]),
+  select {
+    width: 100%;
+    background: var(--surface);
+  }
+  input[type="checkbox"] {
+    margin: 0;
+    cursor: pointer;
+    flex: none;
+    width: 14px;
+    height: 14px;
+    accent-color: var(--orca-primary, #619aec);
+  }
+  small,
+  #note,
+  #hint {
+    font-size: 12px;
+    color: var(--muted);
+  }
+  #note {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    line-height: 1.3;
+  }
+  #note.failed {
+    color: var(--danger);
+  }
+  #hint:not(:empty) {
+    margin: 6px 0;
+    overflow-wrap: anywhere;
+  }
+  .inactive-card {
+    margin-top: 2px;
+    padding: 14px 12px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: color-mix(in srgb, var(--surface) 45%, transparent);
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+  button.disable-project {
+    width: 100%;
+    color: var(--muted);
+  }
+  button.disable-project:hover:not(:disabled) {
+    color: var(--danger);
+    border-color: color-mix(in srgb, var(--danger) 45%, var(--input-line));
+  }
+  .inactive-title {
+    font-weight: 600;
+    color: var(--fg);
+  }
+  .inactive-desc {
+    color: var(--muted);
+    line-height: 1.45;
+    overflow-wrap: anywhere;
+  }
+  .inactive-card button {
+    margin-top: 2px;
+  }
+  #app,
+  #tools {
+    display: flex;
+    flex-direction: column;
+  }
+  #app {
+    height: calc(100dvh - 16px);
+  }
+  #app > :not(#tools),
+  #tools > :not(#list) {
+    flex: none;
+  }
+  #tools {
+    flex: 1;
+    min-height: 180px;
+    padding-top: 10px;
+    border-top: 1px solid var(--line);
+    margin-top: 10px;
+  }
+  .bar.filter-bar {
+    flex-wrap: nowrap;
+    margin-bottom: 6px;
+  }
+  #filter {
+    flex: 1;
+  }
+  #list {
+    flex: 1;
+    min-height: 75px;
+    overflow-y: auto;
+    overflow-x: hidden;
+    margin: 0 -5px;
+  }
+  .row {
+    height: 26px;
+    border-radius: 5px;
+    gap: 3px;
+    padding: 2px 3px 2px min(calc(var(--level) * 12px), 18%);
+    position: relative;
+  }
+  .row button.icon {
+    width: 22px;
+    height: 22px;
+  }
+  .row button.icon svg {
+    width: 14px;
+    height: 14px;
+  }
+  .row:hover,
+  body.keyboard .row:focus-within {
+    background: var(--hover);
+  }
+  .row.branch,
+  .row.leaf {
+    cursor: pointer;
+  }
+  .row .field {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    flex: 1;
+    gap: 7px;
+  }
+  .name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .outcome {
+    flex: none;
+    width: 14px;
+    font: bold 14px/1 system-ui;
+    text-align: center;
+    color: var(--muted);
+  }
+  .outcome.running {
+    height: 14px;
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    color: var(--muted);
+    animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin {
+    to {
+      transform: rotate(360deg);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .outcome.running {
+      animation: none;
+    }
+  }
+  .passed {
+    color: #49c986;
+  }
+  .failed {
+    color: var(--danger);
+  }
+  .skipped {
+    color: var(--muted);
+  }
+  .light .passed {
+    color: #157343;
+  }
+  .row small {
+    margin-left: auto;
+    flex: none;
+    font-variant-numeric: tabular-nums;
+  }
+  .actions {
+    display: none;
+    gap: 1px;
+  }
+  .row:hover .actions,
+  body.keyboard .row:focus-within .actions {
+    display: flex;
+  }
+  @media (hover: none) {
+    .actions {
+      display: flex;
+    }
+  }
+  .twisty {
+    width: 20px !important;
+    color: var(--muted);
+    flex: none;
+  }
+  pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    font: 12px var(--orca-font-mono, monospace);
+  }
+  [hidden] {
+    display: none !important;
+  }
+</style>
+<div id="app"></div>
+<script>
+  const app = document.getElementById("app");
+  document.addEventListener(
+    "keydown",
+    () => document.body.classList.add("keyboard"),
+    true,
+  );
+  document.addEventListener(
+    "pointerdown",
+    (event) => {
+      document.body.classList.remove("keyboard");
+      if (openMenu && !event.target.closest?.(`[data-combo="${openMenu}"]`))
+        closeMenu();
+    },
+    true,
+  );
+  document.addEventListener(
+    "pointermove",
+    () => document.body.classList.remove("keyboard"),
+    true,
+  );
+  const { plugin, storage } = orca;
+  const state = {
+    language: "auto",
+    hierarchy: true,
+    autoDiscover: true,
+    enabled: null,
+    isPython: true,
+    root: "",
+    python: "",
+    pythons: [],
+    rows: [],
+    busy: false,
+    log: "",
+    query: "",
+    note: "",
+    marked: [],
+    settingsOpen: false,
+    filteredOpen: null,
+  };
+  function isActive() {
+    if (!workspace && !state.root) return true;
+    if (state.enabled === false) return false;
+    if (state.enabled === true) return true;
+    return state.isPython;
+  }
+  const cache = new Map();
+  let last,
+    revision = 0,
+    workspace = "",
+    saveQueue = Promise.resolve();
+  // The workspace path stays stable even when the user chooses a different pytest root.
+  let projects = {},
+    interpreters = {},
+    defaults = { language: "auto", hierarchy: true };
+  function saveProject(branches = projects[workspace]?.branches ?? {}) {
+    if (!workspace) return;
+    const { root, python, language, hierarchy, autoDiscover, enabled } = state;
+    const selections = projects[workspace]?.selections ?? {};
+    projects = {
+      ...projects,
+      [workspace]: {
+        root,
+        python,
+        language,
+        hierarchy,
+        autoDiscover,
+        ...(enabled === null ? {} : { enabled }),
+        branches,
+        selections,
+      },
+    };
+    persistProjects();
+  }
+  function setSelection(ids) {
+    state.marked = ids;
+    if (!workspace || !state.root) return;
+    const project = projects[workspace] ?? {};
+    const selections = { ...project.selections };
+    if (ids.length) selections[state.root] = ids;
+    else delete selections[state.root];
+    projects = { ...projects, [workspace]: { ...project, selections } };
+    persistProjects();
+  }
+  function persistProjects() {
+    const snapshot = projects;
+    saveQueue = saveQueue
+      .then(() => storage.set("projects", snapshot))
+      .catch(showError);
+  }
+  let choosingFolder = false,
+    pythonListKey = "",
+    pythonListTicket = 0,
+    openMenu = "",
+    pythonMenuFilter = false,
+    menuActiveIndex = -1;
+  async function refreshPythons(force = false) {
+    const key = JSON.stringify([workspace, state.root]);
+    if (!force && key === pythonListKey) return;
+    const ticket = ++pythonListTicket;
+    try {
+      const result = await plugin.request(
+        "list-pythons",
+        { root: state.root, workspace },
+        { timeoutMs: 5000 },
+      );
+      if (ticket !== pythonListTicket) return;
+      pythonListKey = key;
+      state.pythons = Array.isArray(result?.pythons) ? result.pythons : [];
+      if (state.settingsOpen) syncPythonCombo();
+    } catch {
+      // Keep manual input usable even if discovery fails.
+    }
+  }
+  async function browseFolder() {
+    if (choosingFolder || state.busy) return;
+    const ticket = revision;
+    const root = state.root;
+    openMenu = "";
+    pythonMenuFilter = false;
+    menuActiveIndex = -1;
+    choosingFolder = true;
+    render();
+    try {
+      const result = await plugin.request(
+        "choose-folder",
+        { root, lang: locale() },
+        { timeoutMs: 120000 },
+      );
+      if (
+        ticket !== revision ||
+        !result.path ||
+        result.path === root ||
+        state.busy
+      )
+        return;
+      reset(result.path);
+      if (state.enabled !== true) state.enabled = true;
+      void refreshPythons(true);
+      saveProject();
+      scheduleDiscovery();
+    } finally {
+      choosingFolder = false;
+      render();
+    }
+  }
+  function enableForProject() {
+    state.enabled = true;
+    saveProject();
+    render();
+    if (state.root && !state.busy) void run([], true);
+  }
+  function useWorkspaceRoot() {
+    if (!workspace) return locate();
+    reset(workspace);
+    saveProject();
+    scheduleDiscovery();
+    if (state.settingsOpen) void refreshPythons(true);
+    render();
+  }
+  function showError(error) {
+    state.note = String(error);
+    render();
+  }
+  function locale() {
+    return state.language === "auto"
+      ? /^ru(?:-|_|$)/i.test(orca.locale)
+        ? "ru"
+        : "en"
+      : state.language;
+  }
+  function t(ru, en) {
+    return locale() === "ru" ? ru : en;
+  }
+  function messageText(value) {
+    if (value === "missing")
+      return t(
+        "Выберите локальный проект или укажите папку в настройках",
+        "Select a local project or set a folder in Settings",
+      );
+    if (value === "collecting") return t("Поиск тестов…", "Discovering tests…");
+    if (value.startsWith("found:"))
+      return t("Найдено ", "Tests found · ") + value.slice(6);
+    if (value.startsWith("error:"))
+      return t("Ошибка сбора · ", "Discovery failed · ") + value.slice(6);
+    return value;
+  }
+  // Only the latest workspace can queue a collection behind an active pytest process.
+  let timer,
+    pending = false;
+  function cancelDiscovery() {
+    clearTimeout(timer);
+    pending = false;
+  }
+  function scheduleDiscovery() {
+    cancelDiscovery();
+    if (!workspace || !state.root || !state.autoDiscover || !isActive()) return;
+    timer = setTimeout(() => {
+      if (state.busy) pending = true;
+      else void run([], true);
+    }, 200);
+  }
+  // Results are independent of the settings snapshot. Never store logs or file contents.
+  let lastResults = {};
+  function suiteKey(owner, path) {
+    return JSON.stringify([owner, path]);
+  }
+  function saveResults(suite, saved) {
+    const snapshot = { ...lastResults };
+    if (saved.size) snapshot[suite] = [...saved];
+    else delete snapshot[suite];
+    lastResults = snapshot;
+    saveQueue = saveQueue
+      .then(() => storage.set("lastResults", snapshot))
+      .catch(showError);
+  }
+  function clearResults() {
+    if (state.busy || !state.root) return;
+    const suite = suiteKey(workspace, state.root);
+    saveResults(suite, new Map());
+    state.rows = state.rows.map(([id, , location]) => [id, "ready", location]);
+    const cached = cache.get(suite);
+    if (cached) cache.set(suite, { ...cached, rows: state.rows });
+    render();
+  }
+  function reconcileResults(suite, reports, completeCollection) {
+    const saved = new Map(lastResults[suite] ?? []);
+    let changed = false;
+    if (completeCollection) {
+      const found = new Set(reports.map(([id]) => id));
+      for (const id of saved.keys())
+        if (!found.has(id)) {
+          saved.delete(id);
+          changed = true;
+        }
+    }
+    for (const row of reports) {
+      const [id, status, , timing] = row;
+      if (["passed", "failed", "skipped"].includes(status)) {
+        saved.set(id, [status, ...(timing ?? [null, Date.now()])]);
+        changed = true;
+      }
+    }
+    if (changed) saveResults(suite, saved);
+    return saved;
+  }
+  let live = null;
+  const indicators = new Map();
+  function activeRun() {
+    return live?.suite === suiteKey(workspace, state.root) ? live : null;
+  }
+  plugin.on("pytest.progress", ({ token, running, completed }) => {
+    if (!live || token !== live.token) return;
+    const changed = new Set([...live.running, ...running]);
+    live.running = new Set(running);
+    for (const [id, ...result] of completed) {
+      live.completed.set(id, result);
+      changed.add(id);
+    }
+    if (!activeRun()) return;
+    const updates = new Set();
+    for (const id of changed)
+      for (const update of indicators.get(id) ?? []) updates.add(update);
+    for (const update of updates) update();
+    if (!state.rows.length)
+      document.getElementById("note").textContent = running.join(", ");
+  });
+  function attachIndicator(field, ids, group, results) {
+    const icon = el(field, "span");
+    const title = field.title;
+    function update() {
+      field.title = title;
+      indicator(field, ids, group, results, icon);
+    }
+    for (const id of ids) {
+      if (!indicators.has(id)) indicators.set(id, []);
+      indicators.get(id).push(update);
+    }
+    update();
+  }
+  function indicator(field, ids, group, results, icon) {
+    const current = activeRun();
+    const result = (id) => current?.completed.get(id) ?? results.get(id);
+    const counts = { running: 0, passed: 0, failed: 0, skipped: 0, ready: 0 };
+    for (const id of ids)
+      counts[
+        current?.running.has(id) ? "running" : (result(id)?.[0] ?? "ready")
+      ]++;
+    const status = counts.running
+      ? "running"
+      : counts.failed
+        ? "failed"
+        : counts.ready
+          ? "ready"
+          : counts.skipped
+            ? "skipped"
+            : "passed";
+    const symbol = {
+      running: "",
+      passed: "✓",
+      failed: "×",
+      skipped: "↷",
+      ready: "○",
+    };
+    const names = {
+      running: t("Выполняется", "Running"),
+      passed: t("Успешно", "Passed"),
+      failed: t("Ошибка", "Failed"),
+      skipped: t("Пропущено", "Skipped"),
+      ready: t("Нет результата", "No result"),
+    };
+    icon.className = "outcome " + status;
+    icon.textContent = symbol[status];
+    let title = names[status];
+    if (group) {
+      title = Object.keys(counts)
+        .filter((k) => counts[k])
+        .map((k) => names[k] + " · " + counts[k])
+        .join("  ");
+    } else if (status !== "ready" && status !== "running") {
+      const [, ms, stamp] = result(ids[0]);
+      if (ms != null)
+        title +=
+          " · " +
+          (ms < 1000
+            ? ms + t(" мс", " ms")
+            : (ms / 1000).toFixed(2) + t(" с", " s"));
+      title += " · " + new Date(stamp).toLocaleString(locale());
+    }
+    icon.title = title;
+    icon.setAttribute("role", "img");
+    icon.setAttribute("aria-label", title);
+    field.title += "\n" + title;
+  }
+  async function run(ids, collect = false) {
+    if (state.busy) return;
+    cancelDiscovery();
+    const owner = workspace,
+      path = state.root,
+      previous = state.rows;
+    state.busy = true;
+    state.log = "";
+    state.note = collect ? "collecting" : "";
+    render();
+    try {
+      const start = await plugin.request(
+        "run",
+        { root: path, python: state.python, ids, collect, lang: locale() },
+        { timeoutMs: 30000 },
+      );
+      if (!collect)
+        live = {
+          token: start.token,
+          suite: suiteKey(owner, path),
+          running: new Set(),
+          completed: new Map(),
+        };
+      let r;
+      do {
+        r = await plugin.request(
+          "wait",
+          { ...start, lang: locale() },
+          { timeoutMs: 30000 },
+        );
+      } while (r.pending);
+      const failed = collect && r.code !== 0 && r.code !== 5;
+      const suite = suiteKey(owner, path);
+      const saved = reconcileResults(suite, r.results, collect && !failed);
+      const combined = new Map(
+        collect && !failed ? [] : previous.map((row) => [row[0], row]),
+      );
+      for (const row of r.results) combined.set(row[0], row);
+      const merged = [...combined.values()]
+        .map(([id, , location]) => [
+          id,
+          saved.get(id)?.[0] ?? "ready",
+          location,
+        ])
+        .sort((a, b) => a[0].localeCompare(b[0]));
+      const message = !collect
+        ? ""
+        : failed
+          ? "error:" + r.code
+          : "found:" + merged.length;
+      const output = failed ? r.log : "";
+      cache.set(suite, { rows: merged, log: output, note: message });
+      if (workspace !== owner || state.root !== path) return;
+      // A partial run or failed collection cannot establish that a test was removed.
+      if (collect && !failed) {
+        const existing = new Set(merged.map(([id]) => id));
+        const kept = state.marked.filter((id) => existing.has(id));
+        if (kept.length !== state.marked.length) setSelection(kept);
+      }
+      state.rows = merged;
+      state.note = message;
+      state.log = output;
+    } catch (e) {
+      if (workspace === owner && state.root === path) state.note = String(e);
+    } finally {
+      live = null;
+      state.busy = false;
+      render();
+      if (pending) scheduleDiscovery();
+    }
+  }
+  function tree(data, nested) {
+    const items = [],
+      groups = new Map();
+    for (const [id] of data) {
+      let nodes = items,
+        label = id;
+      if (nested) {
+        const file = id.split("::")[0];
+        const path = file.split("/");
+        let key = "";
+        function branch(name, icon) {
+          let node = groups.get(key);
+          if (!node) {
+            node = { key, label: name, children: [], icon };
+            groups.set(key, node);
+            nodes.push(node);
+          }
+          nodes = node.children;
+        }
+        for (const folder of path.slice(0, -1)) {
+          key += (key ? "/" : "") + folder;
+          branch(folder, "folder");
+        }
+        label = path[path.length - 1];
+        if (id !== file) {
+          key = file;
+          branch(label, "file");
+          label = id.slice(file.length + 2);
+          // Parameter IDs may themselves contain slashes and double colons.
+          const classes = label.split("[")[0].split("::").slice(0, -1);
+          for (const name of classes) {
+            key += "::" + name;
+            branch(name, "blocks");
+            label = label.slice(name.length + 2);
+          }
+        }
+      }
+      nodes.push({ key: id, label });
+    }
+    return { items, keys: Array.from(groups.keys()) };
+  }
+  const paths = {
+    run: "M6 4l13 8-13 8Z",
+    stop: "M5 5h14v14H5Z",
+    file: "M14 3H5v18h14V8l-5-5v5h5M9 12h6M9 16h5",
+    find: "M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8M3 3v5h5M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16M16 16h5v5",
+    settings:
+      "M3 6h4m4 0h10M3 18h10m4 0h4M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M17 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0",
+    erase: "M3 14L14 3l7 7-10 10H8l-5-5ZM8 9l7 7M11 20h10",
+    folder:
+      "M2 6a2 2 0 0 1 2-2h5l3 3h8a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2ZM2 10h20",
+    retry: "M3 4v6h6M4 10a8 8 0 1 1 1 7",
+    right: "M9 6l6 6-6 6",
+    down: "M6 9l6 6 6-6",
+    expand: "M7 9l5-5 5 5M7 15l5 5 5-5",
+    collapse: "M7 4l5 5 5-5M7 20l5-5 5 5",
+  };
+  function el(parent, tag, cls = "", text = "") {
+    const e = document.createElement(tag);
+    e.className = cls;
+    e.textContent = text;
+    parent.append(e);
+    return e;
+  }
+  function button(
+    parent,
+    key,
+    label,
+    action,
+    icon = "",
+    cls = "",
+    disabled = false,
+  ) {
+    const b = el(parent, "button", cls);
+    b.dataset.key = key;
+    b.disabled = disabled;
+    b.title = label;
+    b.setAttribute("aria-label", label);
+    if (icon) {
+      const ns = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(ns, "svg"),
+        path = document.createElementNS(ns, "path");
+      svg.setAttribute("viewBox", "0 0 24 24");
+      svg.setAttribute("aria-hidden", "true");
+      path.setAttribute("d", paths[icon]);
+      path.setAttribute("fill", "none");
+      path.setAttribute("stroke", "currentColor");
+      path.setAttribute("stroke-width", "1.8");
+      path.setAttribute("stroke-linejoin", "round");
+      path.setAttribute("stroke-linecap", "round");
+      svg.append(path);
+      b.append(svg);
+    }
+    if (!b.classList.contains("icon")) b.append(label);
+    b.onclick = async () => {
+      try {
+        await action();
+      } catch (error) {
+        showError(error);
+      }
+    };
+    return b;
+  }
+  function input(parent, key, label, value, action, type = "text") {
+    const e = el(parent, "input");
+    e.type = type;
+    e.dataset.key = key;
+    e.id = key;
+    e.setAttribute("aria-label", label);
+    if (type === "checkbox") {
+      e.checked = value;
+      e.onchange = () => action(e.checked);
+    } else {
+      e.value = value;
+      e.oninput = () => action(e.value);
+    }
+    return e;
+  }
+  function reset(path) {
+    Object.assign(
+      state,
+      {
+        root: path,
+        rows: [],
+        marked: projects[workspace]?.selections?.[path] ?? [],
+        log: "",
+        note: "",
+        query: "",
+        filteredOpen: null,
+      },
+      cache.get(suiteKey(workspace, path)),
+    );
+  }
+  async function locate(initialEvent = false) {
+    const ticket = ++revision;
+    if (!initialEvent) {
+      cancelDiscovery();
+      workspace = "";
+      state.python = "";
+      reset("");
+      render();
+    }
+    try {
+      const { path } = await plugin.request("root");
+      if (ticket !== revision) return;
+      if (initialEvent && path && workspace === path) return;
+      workspace = path;
+      const saved = projects[path];
+      reset(saved?.root || path);
+      state.python = saved?.python ?? interpreters[path] ?? "";
+      state.language = saved?.language ?? defaults.language;
+      state.hierarchy = saved?.hierarchy ?? defaults.hierarchy;
+      state.autoDiscover = saved?.autoDiscover ?? true;
+      state.enabled = saved ? (saved.enabled ?? true) : null;
+      state.isPython = true;
+      pythonListKey = "";
+      state.pythons = [];
+      openMenu = "";
+      pythonMenuFilter = false;
+      menuActiveIndex = -1;
+      if (state.enabled === null && state.root) {
+        try {
+          const check = await plugin.request(
+            "is-python-project",
+            { root: state.root },
+            { timeoutMs: 5000 },
+          );
+          if (ticket !== revision) return;
+          if (check && typeof check.isPython === "boolean")
+            state.isPython = check.isPython;
+        } catch {
+          // Keep plugin active if detection is unavailable.
+        }
+      }
+      if (state.settingsOpen) void refreshPythons(true);
+      scheduleDiscovery();
+      if (!path) state.note = "missing";
+      render();
+    } catch (error) {
+      if (ticket === revision) showError(error);
+    }
+  }
+  function svgIcon(name) {
+    const ns = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(ns, "svg"),
+      path = document.createElementNS(ns, "path");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("aria-hidden", "true");
+    path.setAttribute("d", paths[name]);
+    path.setAttribute("fill", "none");
+    path.setAttribute("stroke", "currentColor");
+    path.setAttribute("stroke-width", "1.8");
+    path.setAttribute("stroke-linejoin", "round");
+    path.setAttribute("stroke-linecap", "round");
+    svg.append(path);
+    return svg;
+  }
+  function formatPythonOption(item) {
+    const parts = [item.label];
+    if (item.version && !item.label.includes(item.version))
+      parts.push(item.version);
+    if (item.pytest) parts.push("pytest");
+    return parts.join(" · ");
+  }
+  function pythonOptions() {
+    const all = [
+      {
+        value: "",
+        label: t("Авто", "Auto"),
+        detail: ".venv / uv / python3",
+      },
+      ...state.pythons.map((item) => ({
+        value: item.path,
+        label: formatPythonOption(item),
+        detail: item.path,
+      })),
+    ];
+    const needle = pythonMenuFilter ? state.python.trim().toLowerCase() : "";
+    if (!needle) return all;
+    return all.filter(
+      (item) =>
+        item.label.toLowerCase().includes(needle) ||
+        item.detail.toLowerCase().includes(needle),
+    );
+  }
+  function closeMenu() {
+    if (!openMenu) return;
+    const prev = openMenu;
+    openMenu = "";
+    pythonMenuFilter = false;
+    menuActiveIndex = -1;
+    const combo = app.querySelector(`[data-combo="${prev}"]`);
+    combo?.querySelector(".combo-menu")?.remove();
+    combo
+      ?.querySelectorAll("[aria-expanded]")
+      .forEach((node) => node.setAttribute("aria-expanded", "false"));
+  }
+  function renderComboMenu(combo, key, items, selectedValue, onPick) {
+    let menu = combo.querySelector(".combo-menu");
+    const visible = openMenu === key && items.length > 0;
+    if (!visible) {
+      menu?.remove();
+      return false;
+    }
+    if (!menu) {
+      menu = el(combo, "div", "combo-menu");
+      menu.id = key + "-menu";
+      menu.setAttribute("role", "listbox");
+      menu.dataset.key = key + "-menu";
+    }
+    menu.replaceChildren();
+    if (menuActiveIndex >= items.length) menuActiveIndex = items.length - 1;
+    items.forEach((item, index) => {
+      const selected = item.value === selectedValue;
+      const opt = el(
+        menu,
+        "button",
+        "combo-item" + (index === menuActiveIndex ? " active" : ""),
+      );
+      opt.type = "button";
+      opt.setAttribute("role", "option");
+      opt.setAttribute("aria-selected", String(selected));
+      opt.dataset.key = key + "-opt:" + item.value;
+      if (item.detail) opt.title = item.detail;
+      const head = el(opt, "span", "combo-item-head");
+      el(head, "span", "", item.label);
+      if (selected) el(head, "span", "combo-check", "✓");
+      if (item.detail) el(opt, "span", "combo-item-path", item.detail);
+      opt.onmousedown = (event) => event.preventDefault();
+      opt.onclick = () => onPick(item.value);
+    });
+    return true;
+  }
+  function selectPython(path) {
+    cancelDiscovery();
+    state.python = path;
+    openMenu = "";
+    pythonMenuFilter = false;
+    menuActiveIndex = -1;
+    saveProject();
+    scheduleDiscovery();
+    render();
+  }
+  function syncPythonCombo() {
+    const combo = app.querySelector('[data-combo="python"]');
+    if (!combo) return;
+    const field = combo.querySelector("input");
+    const toggle = combo.querySelector('[data-key="python-toggle"]');
+    const items =
+      openMenu === "python" && !state.busy && !choosingFolder
+        ? pythonOptions()
+        : [];
+    const visible = renderComboMenu(
+      combo,
+      "python",
+      items,
+      state.python,
+      selectPython,
+    );
+    field?.setAttribute("aria-expanded", String(visible));
+    toggle?.setAttribute("aria-expanded", String(visible));
+  }
+  function fieldTitle(parent, key, text) {
+    const title = el(parent, "div", "field-title", text);
+    title.id = key + "-label";
+    title.dataset.key = key + "-label";
+    return title;
+  }
+  function dropdown(parent, key, label, value, options, onSelect) {
+    fieldTitle(parent, key, label);
+    const combo = el(parent, "div", "combo");
+    combo.dataset.combo = key;
+    const current = options.find((o) => o.value === value) ?? options[0];
+    const trigger = el(combo, "button", "select-trigger");
+    trigger.type = "button";
+    trigger.id = key;
+    trigger.dataset.key = key;
+    trigger.dataset.value = value;
+    trigger.setAttribute("aria-labelledby", key + "-label");
+    trigger.setAttribute("aria-haspopup", "listbox");
+    trigger.setAttribute("aria-controls", key + "-menu");
+    el(trigger, "span", "", current?.label ?? "");
+    trigger.append(svgIcon("down"));
+    function pick(next) {
+      openMenu = "";
+      menuActiveIndex = -1;
+      onSelect(next);
+    }
+    function sync() {
+      const visible = renderComboMenu(combo, key, options, value, pick);
+      trigger.setAttribute("aria-expanded", String(visible));
+    }
+    trigger.onclick = () => {
+      if (openMenu === key) {
+        openMenu = "";
+        menuActiveIndex = -1;
+      } else {
+        openMenu = key;
+        pythonMenuFilter = false;
+        menuActiveIndex = Math.max(
+          0,
+          options.findIndex((o) => o.value === value),
+        );
+      }
+      sync();
+    };
+    trigger.onkeydown = (event) => {
+      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        event.preventDefault();
+        if (openMenu !== key) {
+          openMenu = key;
+          pythonMenuFilter = false;
+          menuActiveIndex = Math.max(
+            0,
+            options.findIndex((o) => o.value === value),
+          );
+        } else {
+          const step = event.key === "ArrowDown" ? 1 : -1;
+          menuActiveIndex =
+            (menuActiveIndex + step + options.length) % options.length;
+        }
+        sync();
+      } else if (
+        (event.key === "Enter" || event.key === " ") &&
+        openMenu === key
+      ) {
+        event.preventDefault();
+        if (menuActiveIndex >= 0 && options[menuActiveIndex])
+          pick(options[menuActiveIndex].value);
+        else closeMenu();
+      } else if (event.key === "Escape" && openMenu === key) {
+        event.preventDefault();
+        closeMenu();
+      }
+    };
+    trigger.onblur = () => {
+      if (openMenu === key && app.contains(trigger)) closeMenu();
+    };
+    sync();
+  }
+  function folderBrowseButton(parent) {
+    const b = button(
+      parent,
+      "browse-folder",
+      choosingFolder
+        ? t("Открытие диалога…", "Opening dialog…")
+        : t("Выбрать папку в Finder", "Choose folder in Finder"),
+      browseFolder,
+      choosingFolder ? "" : "folder",
+      choosingFolder ? "icon loading" : "icon",
+      state.busy || choosingFolder,
+    );
+    if (choosingFolder) {
+      b.setAttribute("aria-busy", "true");
+      el(b, "span", "spinner").setAttribute("aria-hidden", "true");
+    }
+    return b;
+  }
+  function settings() {
+    const box = el(app, "section");
+    box.id = "settings";
+    const langGroup = el(box, "div", "settings-group");
+    dropdown(
+      langGroup,
+      "language",
+      t("Язык", "Language"),
+      state.language,
+      [
+        { value: "auto", label: t("Автоматически (Orca)", "Automatic (Orca)") },
+        { value: "ru", label: "Русский" },
+        { value: "en", label: "English" },
+      ],
+      (next) => {
+        state.language = next;
+        saveProject();
+        render();
+      },
+    );
+    const projectGroup = el(box, "div", "settings-group");
+    const folder = t("Папка проекта", "Project folder");
+    fieldTitle(projectGroup, "root", folder);
+    const folderRow = el(projectGroup, "div", "folder-row");
+    input(folderRow, "root", folder, state.root, (v) => {
+      revision++;
+      cancelDiscovery();
+      reset(v);
+      saveProject();
+      void refreshPythons(false);
+      render();
+    }).disabled = state.busy || choosingFolder;
+    folderBrowseButton(folderRow);
+    button(
+      folderRow,
+      "current",
+      t("Использовать папку текущего проекта", "Use current project folder"),
+      useWorkspaceRoot,
+      "retry",
+      "icon",
+      state.busy || choosingFolder,
+    );
+    const auto = el(projectGroup, "label", "settings-check");
+    const title = t(
+      "Автопоиск тестов при открытии",
+      "Auto-discover tests on open",
+    );
+    input(
+      auto,
+      "autoDiscover",
+      title,
+      state.autoDiscover,
+      (value) => {
+        state.autoDiscover = value;
+        saveProject();
+        scheduleDiscovery();
+      },
+      "checkbox",
+    );
+    auto.append(title);
+    const pythonGroup = el(box, "div", "settings-group");
+    fieldTitle(pythonGroup, "python", "Python");
+    const pythonRow = el(pythonGroup, "div", "folder-row");
+    const combo = el(pythonRow, "div", "combo");
+    combo.dataset.combo = "python";
+    const py = input(combo, "python", "Python", state.python, (v) => {
+      cancelDiscovery();
+      state.python = v;
+      saveProject();
+      openMenu = "python";
+      pythonMenuFilter = true;
+      menuActiveIndex = -1;
+      syncPythonCombo();
+    });
+    py.placeholder = t("Авто", "Auto") + " · .venv / uv / python3";
+    py.disabled = state.busy || choosingFolder;
+    py.setAttribute("role", "combobox");
+    py.setAttribute("aria-autocomplete", "list");
+    py.setAttribute("aria-controls", "python-menu");
+    py.setAttribute("aria-expanded", "false");
+    py.onclick = () => {
+      if (openMenu !== "python") {
+        openMenu = "python";
+        pythonMenuFilter = false;
+        menuActiveIndex = -1;
+        void refreshPythons(false);
+        syncPythonCombo();
+      }
+    };
+    py.onkeydown = (event) => {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        if (openMenu !== "python") {
+          openMenu = "python";
+          pythonMenuFilter = false;
+          menuActiveIndex = 0;
+          void refreshPythons(false);
+        } else {
+          const count = pythonOptions().length;
+          if (count) menuActiveIndex = (menuActiveIndex + 1) % count;
+        }
+        syncPythonCombo();
+      } else if (event.key === "ArrowUp" && openMenu === "python") {
+        event.preventDefault();
+        const count = pythonOptions().length;
+        if (count) menuActiveIndex = (menuActiveIndex - 1 + count) % count;
+        syncPythonCombo();
+      } else if (event.key === "Enter" && openMenu === "python") {
+        const items = pythonOptions();
+        if (menuActiveIndex >= 0 && items[menuActiveIndex]) {
+          event.preventDefault();
+          selectPython(items[menuActiveIndex].value);
+        }
+      } else if (event.key === "Escape" && openMenu === "python") {
+        event.preventDefault();
+        closeMenu();
+      }
+    };
+    py.onblur = () => {
+      if (openMenu === "python" && app.contains(py)) closeMenu();
+    };
+    const toggle = button(
+      combo,
+      "python-toggle",
+      t("Показать найденные интерпретаторы", "Show detected interpreters"),
+      () => {
+        openMenu = openMenu === "python" ? "" : "python";
+        pythonMenuFilter = false;
+        menuActiveIndex = -1;
+        if (openMenu === "python") {
+          void refreshPythons(false);
+          py.focus();
+        }
+        syncPythonCombo();
+      },
+      "down",
+      "icon combo-toggle",
+      state.busy || choosingFolder,
+    );
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", "false");
+    toggle.onmousedown = (event) => event.preventDefault();
+    syncPythonCombo();
+    const viewGroup = el(box, "div", "settings-group");
+    dropdown(
+      viewGroup,
+      "test-view",
+      t("Вид списка тестов", "Test list view"),
+      state.hierarchy ? "tree" : "flat",
+      [
+        {
+          value: "tree",
+          label: t("Дерево по папкам и файлам", "Tree by folder and file"),
+        },
+        { value: "flat", label: t("Плоский список", "Flat list") },
+      ],
+      (next) => {
+        state.hierarchy = next === "tree";
+        saveProject();
+        render();
+      },
+    );
+    if (workspace) {
+      const disableGroup = el(box, "div", "settings-group");
+      button(
+        disableGroup,
+        "disable-project",
+        t(
+          "Отключить плагин для текущего проекта",
+          "Disable plugin for current project",
+        ),
+        () => {
+          state.enabled = false;
+          state.settingsOpen = false;
+          openMenu = "";
+          pythonMenuFilter = false;
+          menuActiveIndex = -1;
+          cancelDiscovery();
+          saveProject();
+          render();
+        },
+        "",
+        "disable-project",
+        state.busy || choosingFolder,
+      );
+    }
+  }
+  let temporaryBranches = {};
+  function explorer(known, marked) {
+    const tools = el(app, "section");
+    tools.id = "tools";
+    const { query, rows, hierarchy, busy } = state;
+    const visible = rows.filter(([key]) =>
+      key.toLowerCase().includes(query.toLowerCase()),
+    );
+    const { items, keys } = tree(visible, hierarchy);
+    // Store only differences from the default, expand-all or collapse-all view.
+    // A filtered view has its own temporary expansion state.
+    const branches = workspace
+      ? (projects[workspace]?.branches ?? {})
+      : temporaryBranches;
+    const layout = branches[state.root] ?? { mode: "folders", exceptions: [] };
+    const exceptions = new Set(layout.exceptions);
+    const open = new Set(
+      query
+        ? (state.filteredOpen ?? keys)
+        : keys.filter((key) => {
+            const defaultOpen =
+              layout.mode === "all" ||
+              (layout.mode === "folders" &&
+                !key.includes("::") &&
+                !key.endsWith(".py"));
+            return defaultOpen !== exceptions.has(key);
+          }),
+    );
+    function changeLayout(mode, key) {
+      if (query) {
+        if (key) {
+          open.has(key) ? open.delete(key) : open.add(key);
+          state.filteredOpen = [...open];
+        } else state.filteredOpen = mode === "all" ? keys : [];
+      } else {
+        if (key)
+          exceptions.has(key) ? exceptions.delete(key) : exceptions.add(key);
+        else exceptions.clear();
+        const next = {
+          ...branches,
+          [state.root]: { mode, exceptions: [...exceptions] },
+        };
+        if (workspace) saveProject(next);
+        else temporaryBranches = next;
+      }
+      render();
+    }
+    const group = el(tools, "div", "bar filter-bar");
+    const search = input(
+      group,
+      "filter",
+      t("Фильтр", "Filter"),
+      query,
+      (v) => {
+        state.query = v;
+        state.filteredOpen = null;
+        render();
+      },
+      "search",
+    );
+    search.placeholder = t("Фильтр тестов", "Filter tests");
+    if (hierarchy) {
+      button(
+        group,
+        "expand",
+        t("Раскрыть", "Expand"),
+        () => changeLayout("all"),
+        "expand",
+        "icon",
+      );
+      button(
+        group,
+        "collapse",
+        t("Свернуть", "Collapse"),
+        () => changeLayout("none"),
+        "collapse",
+        "icon",
+      );
+    }
+    const selection = el(tools, "div", "bar selection-controls");
+    selection.setAttribute("role", "group");
+    selection.setAttribute("aria-label", t("Выбор тестов", "Test selection"));
+    button(
+      selection,
+      "selected",
+      t("Запустить", "Run") + " (" + marked.size + ")",
+      () => run([...marked]),
+      "run",
+      "primary",
+      busy || !marked.size,
+    );
+    button(
+      selection,
+      "select-all",
+      t("Выбрать все", "Select all"),
+      () => {
+        const next = new Set(state.marked);
+        for (const [id] of visible) next.add(id);
+        setSelection([...next]);
+        render();
+      },
+      "",
+      "",
+      !visible.some(([id]) => !marked.has(id)),
+    );
+    button(
+      selection,
+      "clear",
+      t("Снять выбор", "Unselect"),
+      () => {
+        setSelection([]);
+        render();
+      },
+      "",
+      "",
+      !marked.size,
+    );
+    const hidden =
+      marked.size - visible.filter(([id]) => marked.has(id)).length;
+    if (hidden)
+      el(
+        tools,
+        "div",
+        "",
+        t(
+          "Скрыто фильтром, но будет запущено · ",
+          "Selected but hidden by filter · ",
+        ) + hidden,
+      ).id = "hint";
+    const lines = [];
+    function visit(node, depth, show) {
+      const ids = [];
+      if (show) lines.push({ node, depth, ids });
+      if (node.children) {
+        for (const child of node.children)
+          for (const id of visit(child, depth + 1, show && open.has(node.key)))
+            ids.push(id);
+      } else ids.push(node.key);
+      return ids;
+    }
+    for (const item of items) visit(item, 0, true);
+    const list = el(tools, "div");
+    list.id = "list";
+    list.dataset.filter = state.query;
+    list.dataset.view = String(state.hierarchy);
+    list.dataset.root = state.root;
+    if (!lines.length)
+      el(list, "small", "", t("Нет совпадений", "No matching tests"));
+    const results = new Map(lastResults[suiteKey(workspace, state.root)] ?? []);
+    for (const { node, depth, ids } of lines) {
+      const row = el(list, "div", "row"),
+        { key, label, children } = node;
+      row.style.setProperty("--level", String(depth));
+      if (children) {
+        const expanded = open.has(key);
+        function toggleBranch() {
+          changeLayout(layout.mode, key);
+        }
+        row.classList.add("branch");
+        row.onclick = (event) => {
+          if (!event.target.closest("input, button, .actions")) toggleBranch();
+        };
+        const arrow = button(
+          row,
+          "toggle:" + key,
+          (expanded ? t("Свернуть ", "Collapse ") : t("Раскрыть ", "Expand ")) +
+            label,
+          toggleBranch,
+          expanded ? "down" : "right",
+          "icon twisty",
+        );
+        arrow.setAttribute("aria-expanded", String(expanded));
+      } else if (hierarchy) el(row, "span", "twisty");
+      const count = ids.filter((id) => marked.has(id)).length;
+      function toggleSelection(v) {
+        for (const id of ids) v ? marked.add(id) : marked.delete(id);
+        setSelection([
+          ...marked,
+          ...state.marked.filter((id) => !known.has(id)),
+        ]);
+        render();
+      }
+      if (!children) {
+        row.classList.add("leaf");
+        row.onclick = (event) => {
+          if (!event.target.closest("input, button, .actions"))
+            toggleSelection(count !== ids.length);
+        };
+      }
+      const field = el(row, "div", "field");
+      field.title = key;
+      const box = input(
+        field,
+        "pick:" + key,
+        label,
+        count === ids.length,
+        toggleSelection,
+        "checkbox",
+      );
+      box.indeterminate = count > 0 && count < ids.length;
+      attachIndicator(field, ids, children, results);
+      el(field, "span", "name", label);
+      if (children) el(row, "small", "", count + "/" + ids.length);
+      const actions = el(row, "div", "actions");
+      button(
+        actions,
+        "run:" + key,
+        t("Запустить ", "Run ") + label,
+        () => run([key]),
+        "run",
+        "icon",
+        busy,
+      );
+      if (node.icon !== "folder")
+        button(
+          actions,
+          "file:" + key,
+          t("К файлу ", "Open file for ") + label,
+          () =>
+            plugin.request(
+              "open",
+              {
+                root: state.root,
+                id: key,
+                lang: locale(),
+                location: children
+                  ? null
+                  : (state.rows.find(([id]) => id === key)?.[2] ?? null),
+              },
+              { timeoutMs: 20000 },
+            ),
+          "file",
+          "icon",
+        );
+    }
+  }
+  function render() {
+    const active = document.activeElement,
+      key = active?.dataset.key;
+    const scroll = document.scrollingElement.scrollTop;
+    const previous = document.getElementById("list");
+    const listScroll =
+      previous?.dataset.filter === state.query &&
+      previous.dataset.view === String(state.hierarchy) &&
+      previous.dataset.root === state.root
+        ? previous.scrollTop
+        : 0;
+    document.documentElement.lang = locale();
+    indicators.clear();
+    app.replaceChildren();
+    const { busy, root, rows, settingsOpen } = state;
+    const activeProject = isActive();
+    if (!activeProject) {
+      const card = el(app, "section", "inactive-card");
+      card.id = "inactive";
+      const manuallyDisabled = state.enabled === false;
+      el(
+        card,
+        "div",
+        "inactive-title",
+        manuallyDisabled
+          ? t("Отключён для этого проекта", "Disabled for this project")
+          : t("Не Python-проект", "Not a Python project"),
+      );
+      const projectName = root.split("/").filter(Boolean).pop() || root;
+      el(
+        card,
+        "div",
+        "inactive-desc",
+        manuallyDisabled
+          ? t(
+              "Поиск и запуск тестов отключены для «" + projectName + "».",
+              "Test discovery and running are disabled for “" +
+                projectName +
+                "”.",
+            )
+          : t(
+              "В «" +
+                projectName +
+                "» не найдены файлы Python/pytest. Автопоиск не запускался.",
+              "No Python or pytest files found in “" +
+                projectName +
+                "”. Auto-discovery was skipped.",
+            ),
+      );
+      button(
+        card,
+        "enable-project",
+        t("Включить для этого проекта", "Enable for this project"),
+        enableForProject,
+        "",
+        "primary",
+      );
+    } else {
+      const top = el(app, "div", "bar spread top-bar");
+      const topStatus = el(top, "div", "top-status");
+      const collecting = busy && state.note === "collecting";
+      button(
+        topStatus,
+        "find",
+        t("Обновить", "Update"),
+        () => run([], true),
+        "find",
+        collecting ? "icon update spinning" : "icon update",
+        busy || !root,
+      );
+      const statusRaw =
+        state.note || (rows.length ? "found:" + rows.length : "");
+      const statusText = messageText(statusRaw);
+      const note = el(
+        topStatus,
+        "div",
+        statusRaw.startsWith("error:") ? "failed" : "",
+        statusText,
+      );
+      note.id = "note";
+      note.setAttribute("role", "status");
+      if (statusText) note.title = statusText;
+      const prefs = button(
+        top,
+        "settings",
+        t("Настройки", "Settings"),
+        () => {
+          state.settingsOpen = !settingsOpen;
+          if (state.settingsOpen) void refreshPythons(true);
+          else {
+            openMenu = "";
+            pythonMenuFilter = false;
+            menuActiveIndex = -1;
+          }
+          render();
+        },
+        "settings",
+        "settings",
+      );
+      prefs.setAttribute("aria-expanded", String(settingsOpen));
+      if (settingsOpen) settings();
+      const known = new Set(rows.map(([id]) => id));
+      const marked = new Set(state.marked.filter((id) => known.has(id)));
+      if (rows.length || (busy && !collecting)) {
+        const controls = el(app, "div", "bar test-controls");
+        controls.setAttribute("role", "group");
+        controls.setAttribute(
+          "aria-label",
+          t("Управление тестами", "Test controls"),
+        );
+        const bar = el(controls, "div");
+        if (busy)
+          button(
+            bar,
+            "stop",
+            t("Стоп", "Stop"),
+            () => plugin.request("stop"),
+            "stop",
+          );
+        else
+          button(
+            bar,
+            "all",
+            t("Все", "Run all"),
+            () => run([]),
+            "run",
+            "",
+            !root,
+          );
+        const failed = rows.filter((x) => x[1] === "failed").map((x) => x[0]);
+        button(
+          bar,
+          "retry",
+          t("Повторить", "Retry") + " (" + failed.length + ")",
+          () => run(failed),
+          "retry",
+          "",
+          busy || !failed.length,
+        );
+        button(
+          bar,
+          "clear-results",
+          t("Очистить результаты", "Clear results"),
+          clearResults,
+          "erase",
+          "",
+          busy || !lastResults[suiteKey(workspace, root)]?.length,
+        );
+      }
+      if (rows.length) explorer(known, marked);
+      else if (root && !state.note && !busy)
+        el(
+          app,
+          "small",
+          "",
+          root.split("/").filter(Boolean).pop() || root,
+        ).title = root;
+      if (state.log) el(app, "pre", "", state.log);
+    }
+    if (key) {
+      const target = Array.from(app.querySelectorAll("[data-key]")).find(
+        (e) => e.dataset.key === key,
+      );
+      if (target) {
+        target.focus({ preventScroll: true });
+        if (active.selectionStart != null)
+          target.setSelectionRange(active.selectionStart, active.selectionEnd);
+      }
+    }
+    const list = document.getElementById("list");
+    if (list) list.scrollTop = listScroll;
+    document.scrollingElement.scrollTop = scroll;
+  }
+  async function start() {
+    const prefs = await Promise.all(
+      ["language", "hierarchy", "interpreters", "projects", "lastResults"].map(
+        (key) => storage.get(key),
+      ),
+    );
+    defaults = { language: prefs[0] || "auto", hierarchy: prefs[1] !== false };
+    interpreters = prefs[2] || {};
+    projects = prefs[3] || {};
+    lastResults = prefs[4] || {};
+    orca.on("workspace.changed", ({ context }) => {
+      const key = JSON.stringify([
+        context?.workspaceId || context?.displayName,
+        context?.branch,
+      ]);
+      if (key !== last) {
+        const initialEvent = last === undefined;
+        last = key;
+        void locate(initialEvent);
+      }
+    });
+    if (last === undefined) await locate();
+  }
+  start().catch(showError);
+</script>
