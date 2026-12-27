@@ -611,7 +611,11 @@ const { join } = require("node:path");
     assert.equal(await outcome(ids[0]).textContent(), "✓");
     assert.match(await outcome(ids[0]).getAttribute("title"), /1.23 s/);
     assert.equal(await outcome(ids[1]).textContent(), "×");
-    assert.equal(await outcome(ids[2]).textContent(), "↷");
+    assert.equal(
+      await outcome(ids[2]).getAttribute("class"),
+      "outcome skipped",
+    );
+    assert.equal(await outcome(ids[2]).locator("svg").count(), 1);
     assert.equal(await outcome(group).textContent(), "×");
     await page.evaluate((ids) => {
       window.outcomes = { [ids[1]]: "passed" };
@@ -619,7 +623,11 @@ const { join } = require("node:path");
     await click("retry");
     assert.deepEqual(await page.evaluate(() => calls.at(-1).ids), [ids[1]]);
     assert.equal(await outcome(group).textContent(), "✓");
-    assert.equal(await outcome(ids[2]).textContent(), "↷");
+    assert.equal(
+      await outcome(ids[2]).getAttribute("class"),
+      "outcome skipped",
+    );
+    assert.equal(await outcome(ids[2]).locator("svg").count(), 1);
     await page.evaluate((id) => removeTest(id), ids[2]);
     await click("find");
     assert.equal(

@@ -432,9 +432,16 @@
   .outcome {
     flex: none;
     width: 14px;
+    height: 14px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     font: bold 14px/1 system-ui;
-    text-align: center;
     color: var(--muted);
+  }
+  .outcome svg {
+    width: 13px;
+    height: 13px;
   }
   .outcome.running {
     height: 14px;
@@ -811,7 +818,12 @@
       ready: t("Нет результата", "No result"),
     };
     icon.className = "outcome " + status;
-    icon.textContent = symbol[status];
+    icon.replaceChildren();
+    if (status === "skipped") {
+      const svg = svgIcon("skipped");
+      svg.querySelector("path").setAttribute("stroke-width", "2.1");
+      icon.append(svg);
+    } else icon.textContent = symbol[status];
     let title = names[status];
     if (group) {
       title = Object.keys(counts)
@@ -960,6 +972,7 @@
     down: "M6 9l6 6 6-6",
     expand: "M7 9l5-5 5 5M7 15l5 5 5-5",
     collapse: "M7 4l5 5 5-5M7 20l5-5 5 5",
+    skipped: "M12 3a9 9 0 1 0 0 18 9 9 0 1 0 0-18ZM5.64 18.36L18.36 5.64",
   };
   function el(parent, tag, cls = "", text = "") {
     const e = document.createElement(tag);

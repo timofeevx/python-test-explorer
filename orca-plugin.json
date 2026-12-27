@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "python-test-explorer",
   "name": "Python Test Explorer",
-  "version": "0.14.4",
+  "version": "0.14.5",
   "description": "Discover and run local pytest tests.",
   "engines": {
     "orca": ">=1.4.323"
