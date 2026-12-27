@@ -2,6 +2,10 @@
 
 A `pytest` test explorer panel for local projects in **Orca** (`>=1.4.323`) on macOS.
 
+<p align="left">
+  <img src="docs/preview.png" alt="Python Test Explorer panel" width="340" />
+</p>
+
 ## Features
 
 - **Automatic test discovery** — discovers tests via `pytest --collect-only` when opening or switching to a local Python project. Non-Python projects are detected automatically and skipped without errors; you can enable or disable the plugin per project at any time.
@@ -58,3 +62,7 @@ Run the Playwright browser UI tests (requires Node.js, Chrome, and `playwright-c
 ```sh
 node tests/browser.cjs
 ```
+
+## License
+
+[MIT](LICENSE)
