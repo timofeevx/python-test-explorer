@@ -235,6 +235,10 @@
     height: 22px;
     color: var(--muted);
   }
+  .combo-toggle[aria-busy="true"] svg,
+  .combo-toggle:not([aria-busy="true"]) .spinner {
+    display: none;
+  }
   .select-trigger[aria-expanded="true"] svg,
   .combo-toggle[aria-expanded="true"] svg {
     transform: rotate(180deg);
@@ -287,6 +291,33 @@
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  .folder-next {
+    margin: -4px -6px -4px auto;
+    padding: 5px 10px;
+    flex: none;
+    display: flex;
+    border-left: 1px solid var(--line);
+    color: var(--fg);
+    border-radius: 4px;
+  }
+  .folder-next:hover {
+    color: var(--fg);
+    background: var(--surface);
+  }
+  #root-menu .combo-item { flex: none; }
+  #root-menu .combo-item-head { justify-content: flex-start; }
+  .folder-count {
+    margin-left: auto;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+  }
+  #root-menu .other-folders {
+    margin-top: 3px;
+    border-top: 1px solid var(--line);
+    border-radius: 0;
+    padding-top: 8px;
+  }
+  .other-folders svg { margin-left: auto; }
   .combo-check {
     flex: none;
     color: var(--focus);
@@ -322,6 +353,19 @@
     min-width: 0;
     overflow-wrap: anywhere;
     line-height: 1.3;
+  }
+  #python-warning {
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--danger);
+    border-radius: 6px;
+    padding: 8px;
+    margin: 6px 0;
+    overflow-wrap: anywhere;
+  }
+  #python-warning code {
+    display: block;
+    margin: 4px 0 8px;
+    color: var(--muted);
   }
   #note.failed {
     color: var(--danger);
@@ -499,6 +543,8 @@
   pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
+    max-height: 30vh;
+    overflow: auto;
     font: 12px var(--orca-font-mono, monospace);
   }
   [hidden] {
@@ -546,8 +592,9 @@
     settingsOpen: false,
     filteredOpen: null,
   };
+  let workspaceState = "loading";
   function isActive() {
-    if (!workspace && !state.root) return true;
+    if (workspaceState !== "ready") return false;
     if (state.enabled === false) return false;
     if (state.enabled === true) return true;
     return state.isPython;
@@ -557,7 +604,16 @@
     revision = 0,
     workspace = "",
     saveQueue = Promise.resolve();
-  // The workspace path stays stable even when the user chooses a different pytest root.
+  // Cache keys retain the absolute scope used by earlier versions.
+  function basePath() { return remote?.path || workspace; }
+  function testDirectory(path) {
+    return path === basePath() ? "." : path.slice(basePath().length + 1);
+  }
+  function savedScope(saved, base) {
+    const dir = saved?.directory ?? (saved?.root?.startsWith(base + "/") ? saved.root.slice(base.length + 1) : ".");
+    if (!base || dir === "." || dir.split("/").some(p => !p || p === "." || p === "..")) return base;
+    return base + "/" + dir;
+  }
   let projects = {},
     interpreters = {},
     defaults = { language: "auto", hierarchy: true };
@@ -568,7 +624,7 @@
     projects = {
       ...projects,
       [workspace]: {
-        root,
+        directory: testDirectory(root),
         python,
         language,
         hierarchy,
@@ -596,60 +652,42 @@
       .then(() => storage.set("projects", snapshot))
       .catch(showError);
   }
-  let choosingFolder = false,
-    pythonListKey = "",
+  let pythonListKey = "",
     pythonListTicket = 0,
     openMenu = "",
     pythonMenuFilter = false,
     menuActiveIndex = -1;
+  let remote = null, folderTicket = 0;
+  function validDirectory(path) {
+    return path.split("/").every(part => part && part !== "." && part !== ".." && part !== ".git" && !part.includes("::"));
+  }
+  let loadingPythons = "", pythonError = "";
   async function refreshPythons(force = false) {
     const key = JSON.stringify([workspace, state.root]);
-    if (!force && key === pythonListKey) return;
+    if (key === loadingPythons || (!force && key === pythonListKey)) return;
+    loadingPythons = key;
+    pythonError = "";
     const ticket = ++pythonListTicket;
+    if (state.settingsOpen) syncPythonCombo();
     try {
       const result = await plugin.request(
         "list-pythons",
-        { root: state.root, workspace },
-        { timeoutMs: 5000 },
+        { root: basePath(), workspace, remote: remote?.key ?? null },
+        { timeoutMs: remote ? 45000 : 5000 },
       );
       if (ticket !== pythonListTicket) return;
       pythonListKey = key;
       state.pythons = Array.isArray(result?.pythons) ? result.pythons : [];
-      if (state.settingsOpen) syncPythonCombo();
-    } catch {
-      // Keep manual input usable even if discovery fails.
-    }
-  }
-  async function browseFolder() {
-    if (choosingFolder || state.busy) return;
-    const ticket = revision;
-    const root = state.root;
-    openMenu = "";
-    pythonMenuFilter = false;
-    menuActiveIndex = -1;
-    choosingFolder = true;
-    render();
-    try {
-      const result = await plugin.request(
-        "choose-folder",
-        { root, lang: locale() },
-        { timeoutMs: 120000 },
-      );
-      if (
-        ticket !== revision ||
-        !result.path ||
-        result.path === root ||
-        state.busy
-      )
-        return;
-      reset(result.path);
-      if (state.enabled !== true) state.enabled = true;
-      void refreshPythons(true);
-      saveProject();
-      scheduleDiscovery();
+    } catch (error) {
+      if (ticket !== pythonListTicket) return;
+      pythonListKey = "";
+      state.pythons = [];
+      pythonError = String(error);
     } finally {
-      choosingFolder = false;
-      render();
+      if (ticket === pythonListTicket) {
+        loadingPythons = "";
+        if (state.settingsOpen) syncPythonCombo();
+      }
     }
   }
   function enableForProject() {
@@ -657,14 +695,6 @@
     saveProject();
     render();
     if (state.root && !state.busy) void run([], true);
-  }
-  function useWorkspaceRoot() {
-    if (!workspace) return locate();
-    reset(workspace);
-    saveProject();
-    scheduleDiscovery();
-    if (state.settingsOpen) void refreshPythons(true);
-    render();
   }
   function showError(error) {
     state.note = String(error);
@@ -681,11 +711,6 @@
     return locale() === "ru" ? ru : en;
   }
   function messageText(value) {
-    if (value === "missing")
-      return t(
-        "Выберите локальный проект или укажите папку в настройках",
-        "Select a local project or set a folder in Settings",
-      );
     if (value === "collecting") return t("Поиск тестов…", "Discovering tests…");
     if (value.startsWith("found:"))
       return t("Найдено ", "Tests found · ") + value.slice(6);
@@ -851,6 +876,7 @@
     const owner = workspace,
       path = state.root,
       previous = state.rows;
+    checkPython(false);
     state.busy = true;
     state.log = "";
     state.note = collect ? "collecting" : "";
@@ -858,24 +884,32 @@
     try {
       const start = await plugin.request(
         "run",
-        { root: path, python: state.python, ids, collect, lang: locale() },
+        { workspace: owner, remote: remote?.key ?? null, root: basePath(), directory: testDirectory(path), python: state.python, ids, collect, lang: locale() },
         { timeoutMs: 30000 },
       );
-      if (!collect)
+      // Local checks return immediately. The remote shell reports through wait.
+      if (!start.missingPython && !collect)
         live = {
           token: start.token,
           suite: suiteKey(owner, path),
           running: new Set(),
           completed: new Map(),
         };
-      let r;
-      do {
+      let r = start.missingPython ? start : { pending: true };
+      while (r.pending) {
         r = await plugin.request(
           "wait",
           { ...start, lang: locale() },
           { timeoutMs: 30000 },
         );
-      } while (r.pending);
+      }
+      if (r.missingPython) {
+        if (owner === workspace && path === state.root) {
+          missingPython = true;
+          state.note = "";
+        }
+        return;
+      }
       const failed = collect && r.code !== 0 && r.code !== 5;
       const suite = suiteKey(owner, path);
       const saved = reconcileResults(suite, r.results, collect && !failed);
@@ -895,7 +929,7 @@
         : failed
           ? "error:" + r.code
           : "found:" + merged.length;
-      const output = failed ? r.log : "";
+      const output = failed || (remote && !collect) ? r.log : "";
       cache.set(suite, { rows: merged, log: output, note: message });
       if (workspace !== owner || state.root !== path) return;
       // A partial run or failed collection cannot establish that a test was removed.
@@ -1052,51 +1086,62 @@
   }
   async function locate(initialEvent = false) {
     const ticket = ++revision;
+    const wasReady = workspaceState === "ready";
+    workspaceState = "loading";
     if (!initialEvent) {
       cancelDiscovery();
       workspace = "";
+      closeMenu();
+      remote = null;
+      pythonListTicket++;
+      loadingPythons = pythonError = "";
       state.python = "";
+      checkPython(false);
       reset("");
       render();
     }
     try {
-      const { path } = await plugin.request("root");
+      const { path, target, unsupported } = await plugin.request("root", {}, { timeoutMs: 45000 });
       if (ticket !== revision) return;
-      if (initialEvent && path && workspace === path) return;
-      workspace = path;
-      const saved = projects[path];
-      reset(saved?.root || path);
-      state.python = saved?.python ?? interpreters[path] ?? "";
+      if (initialEvent && wasReady && path && workspace === (target?.key || path)) {
+        workspaceState = "ready";
+        return;
+      }
+      remote = target || null;
+      workspace = remote?.key || path;
+      const saved = projects[workspace];
+      reset(savedScope(saved, path));
+      state.python = saved?.python ?? interpreters[workspace] ?? "";
       state.language = saved?.language ?? defaults.language;
       state.hierarchy = saved?.hierarchy ?? defaults.hierarchy;
       state.autoDiscover = saved?.autoDiscover ?? true;
-      state.enabled = saved ? (saved.enabled ?? true) : null;
+      state.enabled = saved?.enabled ?? null;
       state.isPython = true;
       pythonListKey = "";
       state.pythons = [];
       openMenu = "";
       pythonMenuFilter = false;
       menuActiveIndex = -1;
-      if (state.enabled === null && state.root) {
-        try {
-          const check = await plugin.request(
-            "is-python-project",
-            { root: state.root },
-            { timeoutMs: 5000 },
-          );
-          if (ticket !== revision) return;
-          if (check && typeof check.isPython === "boolean")
-            state.isPython = check.isPython;
-        } catch {
-          // Keep plugin active if detection is unavailable.
-        }
+      if (!path) {
+        workspaceState = unsupported ? "unsupported" : "empty";
+        render();
+        return;
       }
-      if (state.settingsOpen) void refreshPythons(true);
+      if (state.enabled === null) {
+        const check = await plugin.request("is-python-project",
+          {root: path, remote: remote?.key ?? null}, {timeoutMs: remote ? 45000 : 5000});
+        if (ticket !== revision) return;
+        state.isPython = check.isPython;
+      }
+      workspaceState = "ready";
+      if (isActive() && state.settingsOpen) void refreshPythons(true);
+      checkPython(!state.autoDiscover);
       scheduleDiscovery();
-      if (!path) state.note = "missing";
       render();
     } catch (error) {
-      if (ticket === revision) showError(error);
+      if (ticket !== revision) return;
+      workspaceState = "unavailable";
+      showError(error);
     }
   }
   function svgIcon(name) {
@@ -1149,6 +1194,10 @@
     pythonMenuFilter = false;
     menuActiveIndex = -1;
     const combo = app.querySelector(`[data-combo="${prev}"]`);
+    if (prev === "root") {
+      folderTicket++;
+      combo?.resetDirectory();
+    }
     combo?.querySelector(".combo-menu")?.remove();
     combo
       ?.querySelectorAll("[aria-expanded]")
@@ -1190,9 +1239,40 @@
     });
     return true;
   }
+  let missingPython = false, checkTimer, checkRevision = 0;
+  function updateWarning() {
+    const box = document.getElementById("python-warning");
+    if (!box) return;
+    box.replaceChildren();
+    box.hidden = !missingPython || !state.python;
+    if (box.hidden) return;
+    el(box, "strong", "", t("Выбранный интерпретатор недоступен", "Selected interpreter unavailable"));
+    el(box, "code", "", state.python);
+    button(box, "python-auto", t("Вернуться к Авто", "Switch to Auto"),
+      () => selectPython(""), "", "", state.busy);
+  }
+  function checkPython(needed, delay = 0) {
+    clearTimeout(checkTimer);
+    const ticket = ++checkRevision;
+    missingPython = false;
+    updateWarning();
+    if (!needed || !state.python || !workspace || !isActive()) return;
+    checkTimer = setTimeout(async () => {
+      try {
+        const result = await plugin.request("check-python",
+          {root: basePath(), python: state.python, remote: remote?.key ?? null}, {timeoutMs: 45000});
+        if (ticket !== checkRevision) return;
+        missingPython = result.available === false;
+        updateWarning();
+      } catch (error) {
+        if (ticket === checkRevision) showError(error);
+      }
+    }, delay);
+  }
   function selectPython(path) {
     cancelDiscovery();
     state.python = path;
+    checkPython(!state.autoDiscover);
     openMenu = "";
     pythonMenuFilter = false;
     menuActiveIndex = -1;
@@ -1203,10 +1283,19 @@
   function syncPythonCombo() {
     const combo = app.querySelector('[data-combo="python"]');
     if (!combo) return;
+    const error = combo.closest(".settings-group").querySelector(".python-error");
+    error.textContent = pythonError;
+    error.hidden = !pythonError;
     const field = combo.querySelector("input");
     const toggle = combo.querySelector('[data-key="python-toggle"]');
+    const busy = Boolean(loadingPythons);
+    field.placeholder = busy
+      ? t("Поиск интерпретаторов…", "Finding interpreters…")
+      : t("Авто", "Auto") + " · .venv / uv / python3";
+    field.setAttribute("aria-busy", String(busy));
+    toggle.setAttribute("aria-busy", String(busy));
     const items =
-      openMenu === "python" && !state.busy && !choosingFolder
+      openMenu === "python" && !state.busy
         ? pythonOptions()
         : [];
     const visible = renderComboMenu(
@@ -1297,23 +1386,223 @@
     };
     sync();
   }
-  function folderBrowseButton(parent) {
-    const b = button(
-      parent,
-      "browse-folder",
-      choosingFolder
-        ? t("Открытие диалога…", "Opening dialog…")
-        : t("Выбрать папку в Finder", "Choose folder in Finder"),
-      browseFolder,
-      choosingFolder ? "" : "folder",
-      choosingFolder ? "icon loading" : "icon",
-      state.busy || choosingFolder,
-    );
-    if (choosingFolder) {
-      b.setAttribute("aria-busy", "true");
-      el(b, "span", "spinner").setAttribute("aria-hidden", "true");
+  function directoryCombo(parent, label) {
+    const combo = el(parent, "div", "combo");
+    combo.dataset.combo = "root";
+    const selected = testDirectory(state.root);
+    const auto = t("Авто", "Auto");
+    const detail = t("Поиск тестов pytest", "pytest discovery");
+    const display = selected === "." ? "" : selected;
+    const field = input(combo, "root", label, display, value => search(value));
+    field.disabled = !workspace || state.busy;
+    field.setAttribute("role", "combobox");
+    field.setAttribute("aria-controls", "root-menu");
+    field.setAttribute("aria-autocomplete", "list");
+    const toggle = button(combo, "browse-folder", t("Показать папки", "Show directories"), () => {
+      if (openMenu === "root") closeMenu();
+      else open();
+    }, "down", "icon combo-toggle", field.disabled);
+    el(toggle, "span", "spinner").setAttribute("aria-hidden", "true");
+    toggle.onmousedown = e => e.preventDefault();
+
+    let prefix, query, options = [], children = [], loading = false, failed = false;
+    // Prefer the last full collection when browsing a narrower suite.
+    const full = cache.get(suiteKey(workspace, basePath()))?.rows;
+    const known = new Set(), counts = new Map(), direct = new Set();
+    function addParents(path) {
+      while (validDirectory(path) && !known.has(path)) {
+        known.add(path);
+        path = path.slice(0, Math.max(0, path.lastIndexOf("/")));
+      }
     }
-    return b;
+    addParents(selected);
+    for (const [id] of full?.length ? full : state.rows) {
+      const file = id.split("::")[0];
+      if (!file.includes("/") || !validDirectory(file)) continue;
+      const parts = file.split("/").slice(0, -1);
+      direct.add(parts.join("/"));
+      let path = "";
+      for (const part of parts) {
+        path = path ? path + "/" + part : part;
+        known.add(path);
+        counts.set(path, (counts.get(path) || 0) + 1);
+      }
+    }
+    // Skip a common container like tests/ until the first meaningful split.
+    const branches = new Map();
+    for (const path of counts.keys()) {
+      const parent = path.slice(0, Math.max(0,path.lastIndexOf("/")));
+      if (!branches.has(parent)) branches.set(parent, []);
+      branches.get(parent).push(path);
+    }
+    let quick = branches.get("") || [];
+    while (quick.length === 1 && !direct.has(quick[0]) && branches.has(quick[0]))
+      quick = branches.get(quick[0]);
+    quick = [...quick].sort((a,b) => counts.get(b)-counts.get(a) || a.localeCompare(b));
+    if (selected !== "." && !quick.includes(selected)) quick.unshift(selected);
+    let browsing = false;
+    function status() {
+      for (const control of [field, toggle]) {
+        control.setAttribute("aria-busy", String(loading));
+        control.setAttribute("aria-expanded", String(openMenu === "root"));
+      }
+      field.placeholder = loading ? t("Поиск папок…", "Finding directories…") : auto + " · " + detail;
+    }
+    combo.resetDirectory = () => {
+      field.value = display;
+      loading = false;
+      prefix = undefined;
+      status();
+    };
+    status();
+    function pick(value) {
+      if (value === "/") {
+        browsing = !browsing;
+        field.value = "";
+        field.focus();
+        search("");
+        return;
+      }
+      if (value === "..") {
+        const parent = prefix.slice(0,-1);
+        field.value = parent.slice(0, parent.lastIndexOf("/") + 1);
+        field.focus();
+        search(field.value);
+        return;
+      }
+      closeMenu();
+      if (value === selected) return;
+      reset(value === "." ? basePath() : basePath() + "/" + value);
+      saveProject();
+      scheduleDiscovery();
+      render();
+    }
+    function descend(value) {
+      browsing = true;
+      field.value = value + "/";
+      field.focus();
+      search(field.value);
+    }
+    function sync() {
+      status();
+      const needle = query.toLowerCase();
+      const paths = new Set([...known, ...children]);
+      options = [];
+      if (!query && !browsing) {
+        options.push({value: ".", label: auto, detail});
+        for (const path of quick) options.push({value:path,label:path});
+        options.push({value:"/", label:t("Другие папки", "Other directories")});
+      } else {
+        if (!query) options.push({value:"/",label:t("← Назад", "← Back")});
+        else if (query === "." || auto.toLowerCase().startsWith(needle))
+          options.push({value: ".", label: auto, detail});
+        if (prefix && query === prefix && validDirectory(prefix.slice(0,-1)))
+          options.push({value:"..", label: t("← На уровень выше", "← Up one level")});
+        for (const path of paths) {
+          if (!path.toLowerCase().includes(needle)) continue;
+          if (!query && path.includes("/")) continue;
+          if (query.endsWith("/") && (!path.toLowerCase().startsWith(needle) || path.slice(query.length).includes("/"))) continue;
+          options.push({value: path, label: path});
+        }
+      }
+      renderComboMenu(combo, "root", options, selected, pick);
+      let menu = combo.querySelector(".combo-menu");
+      if (!menu) {
+        menu = el(combo, "div", "combo-menu");
+        menu.id = "root-menu";
+        menu.dataset.key = menu.id;
+        menu.setAttribute("role", "listbox");
+      }
+      for (const [i, row] of [...menu.querySelectorAll(".combo-item")].entries()) {
+        const path = options[i].value;
+        if (path === "." || path === "..") continue;
+        const head = row.querySelector(".combo-item-head");
+        if (path === "/") {
+          if (!browsing) {
+            row.classList.add("other-folders");
+            head.append(svgIcon("right"));
+          }
+          continue;
+        }
+        row.title = path;
+        if (counts.has(path)) el(head, "small", "folder-count", String(counts.get(path)));
+        if (!query && !browsing) continue;
+        const arrow = el(row.querySelector(".combo-item-head"), "span", "folder-next");
+        arrow.title = t("Открыть подпапки", "Browse subdirectories");
+        arrow.dataset.key = "descend:" + path;
+        arrow.append(svgIcon("right"));
+        arrow.onclick = e => { e.stopPropagation(); descend(path); };
+      }
+      if (failed || (!options.length && !loading))
+        el(menu, "div", "combo-item-path", failed
+          ? t("Не удалось загрузить папки", "Could not load directories")
+          : t("Нет подходящих папок", "No matching directories"));
+      if (!options.length && loading) menu.remove();
+      menu.querySelector(".active")?.scrollIntoView({block:"nearest"});
+    }
+    async function search(value) {
+      openMenu = "root";
+      menuActiveIndex = -1;
+      query = value;
+      const next = value.slice(0, value.lastIndexOf("/") + 1);
+      if (!query && !browsing) {
+        folderTicket++;
+        prefix = undefined;
+        children = [];
+        loading = failed = false;
+        return sync();
+      }
+      if (next === prefix) return sync();
+      prefix = next;
+      const ticket = ++folderTicket;
+      children = [];
+      failed = false;
+      const parentPath = prefix.slice(0, -1);
+      loading = !prefix || validDirectory(parentPath);
+      sync();
+      if (!loading) return;
+      const base = basePath();
+      try {
+        const {folders} = await plugin.request("inspect-folder", {
+          key: remote?.key ?? null, base, root: prefix ? base + "/" + parentPath : base,
+        }, {timeoutMs: 45000});
+        if (ticket !== folderTicket) return;
+        children = folders.map(name => prefix + name).filter(validDirectory);
+      } catch {
+        if (ticket !== folderTicket) return;
+        failed = true;
+      }
+      if (!combo.isConnected || openMenu !== "root") return;
+      loading = false;
+      sync();
+    }
+    function open() {
+      browsing = false;
+      field.focus();
+      field.select();
+      search("");
+    }
+    field.onclick = () => { if (openMenu !== "root") open(); };
+    field.onblur = () => { if (openMenu === "root" && combo.isConnected) closeMenu(); };
+    field.onkeydown = e => {
+      if (e.key === "Escape") return closeMenu();
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (openMenu !== "root") open();
+        if (!options.length) return;
+        const step = e.key === "ArrowDown" ? 1 : -1;
+        menuActiveIndex = (menuActiveIndex + step + options.length) % options.length;
+        sync();
+      } else if (e.key === "Enter" || e.key === "ArrowRight") {
+        const item = options[menuActiveIndex] || options.find(o => o.value === query) ||
+          (query?.toLowerCase() === auto.toLowerCase() ? options.find(o => o.value === ".") : null);
+        if (e.key === "ArrowRight" && menuActiveIndex < 0) return;
+        e.preventDefault();
+        if (openMenu !== "root") open();
+        else if (item && (e.key === "Enter" || item.value === "/")) pick(item.value);
+        else if (item && item.value !== "." && item.value !== "..") descend(item.value);
+      }
+    };
   }
   function settings() {
     const box = el(app, "section");
@@ -1335,62 +1624,23 @@
         render();
       },
     );
-    const projectGroup = el(box, "div", "settings-group");
-    const folder = t("Папка проекта", "Project folder");
-    fieldTitle(projectGroup, "root", folder);
-    const folderRow = el(projectGroup, "div", "folder-row");
-    input(folderRow, "root", folder, state.root, (v) => {
-      revision++;
-      cancelDiscovery();
-      reset(v);
-      saveProject();
-      void refreshPythons(false);
-      render();
-    }).disabled = state.busy || choosingFolder;
-    folderBrowseButton(folderRow);
-    button(
-      folderRow,
-      "current",
-      t("Использовать папку текущего проекта", "Use current project folder"),
-      useWorkspaceRoot,
-      "retry",
-      "icon",
-      state.busy || choosingFolder,
-    );
-    const auto = el(projectGroup, "label", "settings-check");
-    const title = t(
-      "Автопоиск тестов при открытии",
-      "Auto-discover tests on open",
-    );
-    input(
-      auto,
-      "autoDiscover",
-      title,
-      state.autoDiscover,
-      (value) => {
-        state.autoDiscover = value;
-        saveProject();
-        scheduleDiscovery();
-      },
-      "checkbox",
-    );
-    auto.append(title);
     const pythonGroup = el(box, "div", "settings-group");
     fieldTitle(pythonGroup, "python", "Python");
     const pythonRow = el(pythonGroup, "div", "folder-row");
     const combo = el(pythonRow, "div", "combo");
     combo.dataset.combo = "python";
+    el(pythonGroup, "small", "python-error").hidden = true;
     const py = input(combo, "python", "Python", state.python, (v) => {
       cancelDiscovery();
       state.python = v;
+      checkPython(true, 600);
       saveProject();
       openMenu = "python";
       pythonMenuFilter = true;
       menuActiveIndex = -1;
       syncPythonCombo();
     });
-    py.placeholder = t("Авто", "Auto") + " · .venv / uv / python3";
-    py.disabled = state.busy || choosingFolder;
+    py.disabled = state.busy;
     py.setAttribute("role", "combobox");
     py.setAttribute("aria-autocomplete", "list");
     py.setAttribute("aria-controls", "python-menu");
@@ -1452,12 +1702,37 @@
       },
       "down",
       "icon combo-toggle",
-      state.busy || choosingFolder,
+      state.busy,
     );
+    el(toggle, "span", "spinner").setAttribute("aria-hidden", "true");
     toggle.type = "button";
     toggle.setAttribute("aria-expanded", "false");
     toggle.onmousedown = (event) => event.preventDefault();
     syncPythonCombo();
+    const projectGroup = el(box, "div", "settings-group");
+    const folder = t("Папка с тестами", "Tests directory");
+    fieldTitle(projectGroup, "root", folder);
+    const folderRow = el(projectGroup, "div", "folder-row");
+    directoryCombo(folderRow, folder);
+    const auto = el(projectGroup, "label", "settings-check");
+    const title = t(
+      "Автопоиск тестов при открытии",
+      "Auto-discover tests on open",
+    );
+    input(
+      auto,
+      "autoDiscover",
+      title,
+      state.autoDiscover,
+      (value) => {
+        state.autoDiscover = value;
+        checkPython(!value);
+        saveProject();
+        scheduleDiscovery();
+      },
+      "checkbox",
+    );
+    auto.append(title);
     const viewGroup = el(box, "div", "settings-group");
     dropdown(
       viewGroup,
@@ -1498,7 +1773,7 @@
         },
         "",
         "disable-project",
-        state.busy || choosingFolder,
+        state.busy,
       );
     }
   }
@@ -1715,7 +1990,7 @@
         "icon",
         busy,
       );
-      if (node.icon !== "folder")
+      if (!remote && node.icon !== "folder")
         button(
           actions,
           "file:" + key,
@@ -1724,7 +1999,7 @@
             plugin.request(
               "open",
               {
-                root: state.root,
+                root: basePath(),
                 id: key,
                 lang: locale(),
                 location: children
@@ -1751,50 +2026,44 @@
         : 0;
     document.documentElement.lang = locale();
     indicators.clear();
+    if (openMenu === "root") closeMenu();
     app.replaceChildren();
     const { busy, root, rows, settingsOpen } = state;
     const activeProject = isActive();
     if (!activeProject) {
       const card = el(app, "section", "inactive-card");
       card.id = "inactive";
-      const manuallyDisabled = state.enabled === false;
-      el(
-        card,
-        "div",
-        "inactive-title",
-        manuallyDisabled
-          ? t("Отключён для этого проекта", "Disabled for this project")
-          : t("Не Python-проект", "Not a Python project"),
-      );
-      const projectName = root.split("/").filter(Boolean).pop() || root;
-      el(
-        card,
-        "div",
-        "inactive-desc",
-        manuallyDisabled
-          ? t(
-              "Поиск и запуск тестов отключены для «" + projectName + "».",
-              "Test discovery and running are disabled for “" +
-                projectName +
-                "”.",
-            )
-          : t(
-              "В «" +
-                projectName +
-                "» не найдены файлы Python/pytest. Автопоиск не запускался.",
-              "No Python or pytest files found in “" +
-                projectName +
-                "”. Auto-discovery was skipped.",
-            ),
-      );
-      button(
-        card,
-        "enable-project",
-        t("Включить для этого проекта", "Enable for this project"),
-        enableForProject,
-        "",
-        "primary",
-      );
+      card.setAttribute("role", "status");
+      const title = el(card, "div", "inactive-title");
+      const desc = el(card, "div", "inactive-desc");
+      const name = basePath().split("/").pop();
+      if (workspaceState === "loading") {
+        title.textContent = t("Проверяем проект…", "Checking workspace…");
+      } else if (workspaceState === "empty") {
+        title.textContent = t("Откройте проект с тестами", "Open a project with tests");
+        desc.textContent = t("Выберите в Orca проект Python на этом Mac или на подключённом Mac. Панель автоматически использует активный проект.",
+          "Select a Python workspace in Orca on this Mac or a paired Mac. The panel follows the active workspace.");
+      } else if (workspaceState === "unsupported") {
+        title.textContent = t("Этот тип подключения не поддерживается", "Unsupported connection");
+        desc.textContent = t("Откройте проект локально или через подключённый Mac в Orca.",
+          "Open the project locally or through a paired Mac in Orca.");
+      } else if (workspaceState === "unavailable") {
+        title.textContent = t("Проект недоступен", "Workspace unavailable");
+        desc.textContent = t("Проверьте доступ к проекту и подключение к хосту в Orca.",
+          "Check workspace access and the host connection in Orca.");
+        desc.title = state.note;
+        button(card, "retry-workspace", t("Повторить", "Retry"), () => locate(), "retry");
+      } else {
+        const disabled = state.enabled === false;
+        title.textContent = disabled ? t("Отключён для этого проекта", "Disabled for this project")
+          : t("Проект Python не обнаружен", "No Python project detected");
+        desc.textContent = disabled
+          ? t("Поиск и запуск тестов отключены для «" + name + "».", "Test discovery and running are disabled for “" + name + "”.")
+          : t("В «" + name + "» не найдены настройки Python или тесты pytest. Если тесты лежат глубже, включите поиск вручную.",
+              "No Python configuration or pytest tests were detected in “" + name + "”. If the tests are nested deeper, enable discovery manually.");
+        button(card, "enable-project", disabled ? t("Включить для этого проекта", "Enable for this project")
+          : t("Включить поиск тестов", "Enable test discovery"), enableForProject, "", "primary");
+      }
     } else {
       const top = el(app, "div", "bar spread top-bar");
       const topStatus = el(top, "div", "top-status");
@@ -1803,10 +2072,10 @@
         topStatus,
         "find",
         t("Обновить", "Update"),
-        () => run([], true),
+        () => root ? run([], true) : locate(),
         "find",
         collecting ? "icon update spinning" : "icon update",
-        busy || !root,
+        busy,
       );
       const statusRaw =
         state.note || (rows.length ? "found:" + rows.length : "");
@@ -1825,9 +2094,12 @@
         "settings",
         t("Настройки", "Settings"),
         () => {
+          closeMenu();
           state.settingsOpen = !settingsOpen;
-          if (state.settingsOpen) void refreshPythons(true);
-          else {
+          if (state.settingsOpen) {
+            void refreshPythons(true);
+            if (!state.busy) checkPython(true);
+          } else {
             openMenu = "";
             pythonMenuFilter = false;
             menuActiveIndex = -1;
@@ -1838,6 +2110,10 @@
         "settings",
       );
       prefs.setAttribute("aria-expanded", String(settingsOpen));
+      const warning = el(app, "div");
+      warning.id = "python-warning";
+      warning.setAttribute("role", "alert");
+      updateWarning();
       if (settingsOpen) settings();
       const known = new Set(rows.map(([id]) => id));
       const marked = new Set(state.marked.filter((id) => known.has(id)));
@@ -1895,7 +2171,18 @@
           "",
           root.split("/").filter(Boolean).pop() || root,
         ).title = root;
-      if (state.log) el(app, "pre", "", state.log);
+      if (!busy && !rows.length && state.note === "found:0") {
+        const empty = el(app, "section", "inactive-card");
+        el(empty, "div", "inactive-title", t("Тесты не найдены", "No tests found"));
+        el(empty, "div", "inactive-desc", t("Проверьте настройки pytest или выберите другую папку с тестами в настройках панели.",
+          "Check your pytest configuration or choose a different tests directory in Settings."));
+      }
+      if (state.log && /No module named ['"]?pytest(?:['"]|$)/m.test(state.log)) {
+        const card = el(app, "section", "inactive-card");
+        el(card, "div", "inactive-title", t("pytest недоступен", "pytest unavailable"));
+        el(card, "div", "inactive-desc", t("Выберите в настройках интерпретатор Python с установленным pytest.",
+          "In Settings, select a Python interpreter with pytest installed."));
+      } else if (state.log) el(app, "pre", "", state.log);
     }
     if (key) {
       const target = Array.from(app.querySelectorAll("[data-key]")).find(

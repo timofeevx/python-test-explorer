@@ -1,3 +1,5 @@
+import { execFileSync } from "node:child_process";
+import { discovery } from "./discovery";
 import {
   chmodSync,
   mkdirSync,
@@ -52,7 +54,7 @@ test("Local project and editor requests from the HTML panel", async () => {
 });
 test("Remote workspace does not resolve to a local path", async () => {
   const w = await setup("ssh:host");
-  assert.deepEqual(await w.request("root"), { path: "" });
+  assert.deepEqual(await w.request("root"), { path: "", unsupported: true });
 });
 test("Open a test below the saved pytest root", async () => {
   const w = await setup("local");
@@ -168,24 +170,16 @@ test("Positioned open uses the file owner, one-based coordinates and focus", () 
     ],
   );
 });
-test("macOS folder picker separates paths from script and handles cancellation", async () => {
-  const root = "/project/Папка 'тесты'";
-  const invoke = (stdout: string) => async (cmd: string, args: string[]) => {
-    assert.equal(cmd, "/usr/bin/osascript");
-    assert.equal(args[1].includes(root), false);
-    assert.equal(args[3], root);
-    return { stdout, stderr: "" };
-  };
-  assert.deepEqual(await worker.chooseFolder(root, "ru", invoke("\n")), {
-    path: null,
-  });
-  assert.deepEqual(
-    await worker.chooseFolder(root, "en", invoke(root + "/\n")),
-    { path: root },
-  );
-  assert.deepEqual(await worker.chooseFolder(root, "en", invoke("/\n")), {
-    path: "/",
-  });
+test("Test scope applies to discovery, Run all, parent nodes and retries", () => {
+  const scope = "tests/checkout";
+  const selected = ["tests/checkout/test_a.py::test_one[param/1]"];
+  assert.deepEqual(worker.pytestTargets(".", []), []);
+  assert.deepEqual(worker.pytestTargets(scope, []), ["./tests/checkout"]);
+  assert.deepEqual(worker.pytestTargets(scope, ["tests"]), ["./tests/checkout"]);
+  assert.deepEqual(worker.pytestTargets(scope, selected), selected);
+  assert.throws(() => worker.pytestTargets(scope, ["tests/checkout2/test_a.py"]));
+  assert.throws(() => worker.pytestTargets("../outside", []));
+  assert.throws(() => worker.pytestTargets("/other", []));
 });
 test("listPythons discovers project venvs, toolchains and deduplicates standalone symlinks", () => {
   const base = mkdtempSync(join(tmpdir(), "orca-py-list-"));
@@ -241,13 +235,27 @@ test("listPythons discovers project venvs, toolchains and deduplicates standalon
     const sysPy = join(base, "usr/bin/python3");
     makeExec(sysPy);
 
-    const found = worker.listPythons(sub, project, {
+    const options = {
       home,
       env: {},
       systemDirs: [brewBin],
       frameworkDir: join(base, "none"),
       systemPython: sysPy,
-    });
+    };
+    const found = worker.listPythons(sub, project, options);
+    // Run the paired Mac scanner on the same fixture. No candidate is executed.
+    const remote = JSON.parse(execFileSync("/usr/bin/python3", [
+      "-I", "-S", "-c",
+      "__name__='fixture'\n" + discovery + `
+root, home, brew, system = map(Path, sys.argv[1:])
+print(json.dumps(scan(root,home,{},[brew],home/"none",system)))
+`, sub, home, brewBin, sysPy,
+    ], {encoding:"utf8"}));
+    assert.deepEqual(remote.map((x: worker.PythonCandidate) => [x.label,x.path,x.pytest]),
+      worker.listPythons(sub, sub, options).map(x => [x.label,x.path,x.pytest]));
+    assert.equal(remote[0].version, "3.12.16");
+    assert.equal(remote[2].version, "3.11.9");
+    assert.equal(remote[4].version, "3.12.16");
     assert.deepEqual(
       found.map((x) => [x.label, x.version, x.pytest, x.path]),
       [
@@ -309,4 +317,39 @@ test("isPythonProject detects Python/pytest projects and ignores non-Python fold
   } finally {
     rmSync(base, { recursive: true, force: true });
   }
+});
+
+test("Unknown remote target cannot fall back to local pytest", async () => {
+  const w = await setup("local");
+  await assert.rejects(
+    w.request("run", { root: "/project", remote: "missing", collect: true, ids: [] }),
+    /Remote workspace changed/,
+  );
+});
+
+test("Paired worktrees require a unique exact ID across hosts", () => {
+  const id = "repo::/project";
+  const mini = { name: "Mini", env: "env1", trees: [{id, path: "/project", branch: "main"}] };
+  const other = { ...mini, env: "env2", trees: [{...mini.trees[0], id: "other::/project"}] };
+  assert.equal(worker.matchRemote(id, [other, mini]).env, "env1");
+  assert.throws(() => worker.matchRemote(id, [other]), /unavailable/);
+  assert.throws(() => worker.matchRemote(id, [mini, {...mini, env: "env2"}]), /Multiple/);
+  assert.throws(() => worker.matchRemote(id, [{...mini, trees: [], error: "timeout"}]), /Offline/);
+});
+
+test("Remote folder must stay within the active worktree", () => {
+  assert.equal(worker.insideWorkspace("/project", "/project"), true);
+  assert.equal(worker.insideWorkspace("/project", "/project/tests"), true);
+  assert.equal(worker.insideWorkspace("/project", "/project-other"), false);
+  assert.equal(worker.insideWorkspace("/project", "/project/../other"), false);
+});
+
+test("Missing interpreter never falls back to Auto", async () => {
+  const w = await setup("local");
+  const args = {root: "/project", python: "/missing/python", ids: [], collect: true};
+  assert.deepEqual(await w.request("check-python", args), {available: false});
+  assert.deepEqual(await w.request("run", args), {missingPython: true});
+  assert.equal(worker.executableAvailable("/", "/usr/bin/python3"), true);
+  assert.equal(worker.executableAvailable("/", "usr/bin/python3"), true);
+  assert.equal(worker.executableAvailable("/", "/usr/bin"), false);
 });

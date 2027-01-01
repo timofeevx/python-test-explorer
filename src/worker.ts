@@ -1,3 +1,5 @@
+import {pytestScript} from './pytest'
+import {targets,runRemote,inspectRemote} from './remote'
 import {promisify} from 'node:util'
 import {spawn,execFile} from 'node:child_process'
 import {createServer, type Socket} from 'node:net'
@@ -7,96 +9,11 @@ import {homedir} from 'node:os'
 import {basename,dirname,join,isAbsolute,relative,resolve} from 'node:path'
 import type {OrcaWorkerApi} from 'orca/worker'
 
-const script = `
-import sys, json, pytest, os, ast, functools, tokenize
-
-@functools.lru_cache(None)
-def definitions(path):
-    with tokenize.open(path) as f:
-        tree = ast.parse(f.read(), filename=path)
-    result = {}
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            start = min([node.lineno] + [d.lineno for d in node.decorator_list])
-            for line in range(start, node.lineno + 1):
-                result[line] = (node.lineno, node.col_offset + 1)
-    return result
-
-def position(item):
-    try:
-        source, offset, _ = item.location
-        if offset is None or offset < 0:
-            return None
-        path = os.path.abspath(os.path.join(str(item.config.rootpath), source))
-        line, column = offset + 1, 1
-        if path.endswith('.py'):
-            try:
-                line, column = definitions(path).get(line, (line, column))
-            except (OSError, SyntaxError, UnicodeError, LookupError):
-                pass
-        return dict(file=path, line=line, column=column)
-    except Exception:
-        # A custom collector may not provide a Python source location.
-        return None
-
-def send(key, status, location=None, timing=None):
-    os.write(3, (json.dumps([key,status,location,timing])+chr(10)).encode())
-class Reporter:
-    def __init__(self):
-        self.running = {}
-
-    def pytest_collection_finish(self, session):
-        for item in session.items:
-            send(item.nodeid, "ready", position(item))
-    def pytest_runtest_logstart(self, nodeid, location):
-        send(nodeid, "running")
-    def pytest_runtest_logfinish(self, nodeid, location):
-        send(nodeid, "finished")
-    def pytest_runtest_logreport(self, report):
-        key = report.nodeid
-        status, duration = self.running.get(key, (None, 0))
-        duration += report.duration
-        if report.failed:
-            status = "failed"
-        elif status != "failed" and (report.skipped or report.when == "call"):
-            status = report.outcome
-        if report.when == "teardown":
-            self.running.pop(key, None)
-            if status in ("passed", "failed", "skipped"):
-                send(key, status, timing=[round(duration * 1000), round(report.stop * 1000)])
-        else:
-            self.running[key] = (status, duration)
-sys.exit(pytest.main(sys.argv[1:],plugins=[Reporter()]))
-`
 const execute = promisify(execFile)
 type Position = {file:string,line:number,column:number}
 export function positionArgs(file:string, workspace:string, location:Position){
   return ['file','open','--path',file,'--worktree',workspace,'--line',String(location.line),
     '--column',String(location.column),'--focus','--json']
-}
-// Use macOS Standard Additions without sending automation commands to Finder.
-// Pass the folder as an argument, never as AppleScript source.
-const folderDialog = `
-on run argv
-    set promptText to item 1 of argv
-    set initialFolder to path to home folder
-    try
-        set initialFolder to (POSIX file (item 2 of argv)) as alias
-    end try
-    try
-        activate
-        set pickedFolder to choose folder with prompt promptText default location initialFolder
-        return POSIX path of pickedFolder
-    on error number -128
-        return ""
-    end try
-end run
-`
-export async function chooseFolder(root:string,lang:string,invoke:(cmd:string,args:string[],options:{timeout:number})=>Promise<{stdout:string}>=execute){
-  const prompt=lang==='ru'?'Выберите папку проекта':'Choose project folder'
-  const {stdout}=await invoke('/usr/bin/osascript',['-e',folderDialog,prompt,isAbsolute(root)?root:'/'],{timeout:110000})
-  const path=stdout.replace(/\n$/,'')
-  return {path:path ? resolve(path) : null}
 }
 // Keep symlinks intact: resolving .venv/bin/python would lose the virtual environment.
 function isExecutableFile(path:string){
@@ -105,6 +22,10 @@ function isExecutableFile(path:string){
     accessSync(path,constants.X_OK)
     return true
   }catch{return false}
+}
+export function executableAvailable(root:string, python:string){
+  if(python.includes('/'))return isExecutableFile(resolve(root,python))
+  return (process.env.PATH ?? '/usr/bin:/bin').split(':').some(dir=>isExecutableFile(resolve(root,dir,python)))
 }
 function safeReaddir(dir:string){
   try{return readdirSync(dir)}catch{return []}
@@ -261,7 +182,7 @@ export function listPythons(
   return results
 }
 const pythonMarkers=[
-  'pyproject.toml','pytest.ini','.pytest.ini','setup.py','setup.cfg','conftest.py','tox.ini',
+  'pyproject.toml','pytest.toml','.pytest.toml','pytest.ini','.pytest.ini','setup.py','setup.cfg','conftest.py','tox.ini',
   'Pipfile','poetry.lock','uv.lock','requirements.txt','requirements-dev.txt','requirements_dev.txt',
   '.venv','venv',
 ]
@@ -294,18 +215,101 @@ export function isPythonProject(root:string):boolean{
   }
   return false
 }
-export default function activate(orca: OrcaWorkerApi) {
-  async function current() {
-    const ctx = await orca.host.call('workspace.readContext')
-    const {workspaces} = await orca.host.call('workspace.list')
-    const local = workspaces.filter(w=>!w.hostId || w.hostId==='local')
-    const matches = local.filter(w=>w.name===ctx?.displayName && (!w.branch || w.branch===ctx?.branch))
-    return local.find(w=>w.id===ctx?.workspaceId) || (matches.length===1 ? matches[0] : undefined)
+type Destination = {env:string,id:string,path:string,name:string,key:string}
+
+export function matchRemote(id:string, hosts:Awaited<ReturnType<typeof targets>>):Destination {
+  const matches:Destination[]=[]
+  for(const host of hosts){
+    for(const tree of host.trees){
+      if(tree.id===id)matches.push({id,env:host.env,name:host.name,path:tree.path,key:JSON.stringify([host.env,id])})
+    }
   }
-  orca.panels.handle('is-python-project',async({root}:any)=>({isPython:isPythonProject(root||'')}))
-  orca.panels.handle('list-pythons',async({root,workspace}:any)=>({pythons:listPythons(root||'',workspace||'')}))
-  orca.panels.handle('choose-folder',async({root,lang}:any)=>chooseFolder(root,lang))
-  orca.panels.handle('root',async()=>({path:(await current())?.path || ''}))
+  if(matches.length>1)throw Error('Multiple paired Macs have this workspace ID')
+  if(!matches.length){
+    const offline=hosts.filter(h=>h.error).map(h=>h.name)
+    throw Error(offline.length?'Offline: '+offline.join(', '):'Workspace unavailable on paired Macs')
+  }
+  return matches[0]
+}
+
+export function insideWorkspace(base:string, root:string){
+  if(!isAbsolute(root) || resolve(root)!==root)return false
+  const sub=relative(base,root)
+  return sub!=='..' && !sub.startsWith('../') && !isAbsolute(sub)
+}
+
+export function pytestTargets(directory:string, ids:string[]){
+  function valid(path:string){
+    return !path.includes('::') && path.split('/').every(part=>part && part!=='.' && part!=='..')
+  }
+  if(directory!=='.' && !valid(directory))throw Error('Invalid tests directory')
+  // Tree rows above the selected directory must never broaden the run.
+  if(ids.length===1 && (ids[0]===directory || directory.startsWith(ids[0]+'/')))return ['./'+directory]
+  for(const id of ids){
+    const file=id.split('::')[0]
+    if(!valid(file) || (directory!=='.' && !file.startsWith(directory+'/')))
+      throw Error('Test outside selected directory')
+  }
+  return ids.length ? ids : directory==='.' ? [] : ['./'+directory]
+}
+
+export default function activate(orca: OrcaWorkerApi) {
+  async function focusedId(){
+    return (await orca.host.call('workspace.readContext'))?.workspaceId
+  }
+  async function current(id?:string){
+    const focused=id || await focusedId()
+    if(!focused)return
+    const {workspaces}=await orca.host.call('workspace.list')
+    return workspaces.find(w=>w.id===focused)
+  }
+  // Resolve again before starting pytest. A panel may outlive its worker
+  // and several panels can request the active workspace concurrently.
+  async function resolveFocus(){
+    const id=await focusedId()
+    if(!id)return {}
+    const local=await current(id)
+    if(local)return {local}
+    if(id.startsWith('folder:'))return {}
+    const target=matchRemote(id,await targets())
+    if(await focusedId()!==id)throw Error('Workspace changed')
+    return {target}
+  }
+  orca.panels.handle('root',async()=>{
+    const {local,target}=await resolveFocus()
+    if(target)return {path:target.path,target:{key:target.key,name:target.name,path:target.path}}
+    if(local?.hostId && local.hostId!=='local')return {path:'',unsupported:true}
+    return {path:local?.path || ''}
+  })
+  orca.panels.handle('inspect-folder',async({key,root,base}:any)=>{
+    const {local,target}=await resolveFocus()
+    if(!insideWorkspace(base,root))throw Error('Invalid tests directory')
+    if(target && key===target.key && base===target.path)return inspectRemote(target,root,"folders")
+    if(key || !local || local.path!==base || (local.hostId && local.hostId!=='local'))
+      throw Error('Workspace changed. Refresh the panel.')
+    if(!insideWorkspace(realpathSync(base),realpathSync(root)))throw Error('Outside workspace')
+    return {folders:readdirSync(root,{withFileTypes:true}).filter(d=>d.isDirectory() && d.name!=='.git').map(d=>d.name).sort()}
+  })
+  orca.panels.handle('is-python-project',async({root,remote}:any)=>{
+    if(!remote)return {isPython:isPythonProject(root||'')}
+    const {target}=await resolveFocus()
+    if(!target || target.key!==remote || target.path!==root)throw Error('Remote workspace changed')
+    return inspectRemote(target,root,'project',pythonMarkers)
+  })
+  orca.panels.handle('check-python',async({root,python,remote}:any)=>{
+    const {local,target}=await resolveFocus()
+    if(target && target.key===remote && target.path===root)return inspectRemote(target,python,'check')
+    if(remote || !local || local.path!==root || (local.hostId && local.hostId!=='local'))
+      throw Error('Workspace changed. Refresh the panel.')
+    return {available:executableAvailable(root,python)}
+  })
+  orca.panels.handle('list-pythons',async({root,workspace,remote}:any)=>{
+    if(remote==null)return {pythons:listPythons(root||'',workspace||'')}
+    const {target}=await resolveFocus()
+    if(!target || target.key!==remote || target.path!==root)
+      throw Error('Remote workspace changed. Refresh the panel.')
+    return inspectRemote(target,root,"pythons")
+  })
   function canonical(path:string) {
     try { return realpathSync(path) } catch { return resolve(path) }
   }
@@ -347,7 +351,7 @@ export default function activate(orca: OrcaWorkerApi) {
   // No test paths, Python commands or project text go through the shell.
   async function outputTab(lang:string){
     const w=await current()
-    if(!w)throw Error(lang==='ru'?'Откройте локальный проект в Orca':'Open a local project in Orca')
+    if(!w || (w.hostId && w.hostId!=='local'))throw Error(lang==='ru'?'Откройте локальный проект в Orca':'Open a local project in Orca')
     const dir=await mkdtemp('/tmp/orca-pytest-')
     const path=join(dir,'out')
     const server=createServer()
@@ -395,14 +399,31 @@ export default function activate(orca: OrcaWorkerApi) {
     }finally{clearTimeout(timer)}
   })
   orca.panels.handle('stop',async()=>({ok:active?.kill() || false}))
-  orca.panels.handle('run',async({root,python,collect,ids,lang}:any)=>{
+  orca.panels.handle('run',async({root,python,collect,ids,lang,remote,workspace,directory="."}:any)=>{
     if(active||opening) throw Error(lang==='ru'?'pytest уже запущен':'pytest is already running')
     if(!isAbsolute(root)) throw Error(lang==='ru'?'Укажите абсолютный путь к проекту':'Enter an absolute project path')
+    const flags=[...(directory==='.'?[]:['--rootdir=.']),...(collect?['-q','--collect-only']:['-vv','-ra']),'--color=no','--tb=short','--',...pytestTargets(directory,ids)]
+    if(remote!==undefined && remote!==null){
+      const {target}=await resolveFocus()
+      if(!target || target.key!==remote || target.path!==root)
+        throw Error('Remote workspace changed. Refresh the panel.')
+      if(active||opening)throw Error('pytest is already running')
+      const controller=new AbortController(),token=++serial
+      active={kill(){controller.abort();return true}}
+      job=runRemote(target,root,python,flags,controller.signal,(running,completed)=>{
+        orca.panels.post('pytest.progress',{token,running,completed} as any)
+      }).catch(e=>({results:[],code:2,log:String(e)})).finally(()=>{active=null})
+      return {token}
+    }
+    const local=await current()
+    if(!local || root!==local.path || (local.hostId && local.hostId!=='local') || (workspace && workspace!==local.path))
+      throw Error('Local workspace changed. Refresh the panel.')
+    if(active||opening)throw Error('pytest is already running')
+    if(python && !executableAvailable(root,python))return {missingPython:true}
     const venv=join(root,'.venv/bin/python')
     const uv=['/opt/homebrew/bin/uv','/usr/local/bin/uv'].find(p=>existsSync(p))
     const cmd=python || (existsSync(venv)?venv:uv && existsSync(join(root,'pyproject.toml'))?uv:'python3')
-    const args=[...(cmd===uv?['run','--no-sync','python']:[]),'-u','-c',script,
-      ...(collect?['-q','--collect-only']:['-vv','-ra']),'--color=no','--tb=short','--',...ids]
+    const args=[...(cmd===uv?['run','--no-sync','python']:[]),'-u','-c',pytestScript(),...flags]
     let tab:Socket|undefined
     if(!collect){
       opening=true

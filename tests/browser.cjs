@@ -55,6 +55,9 @@ const { join } = require("node:path");
           request: async (name, arg) => {
             if (name === "is-python-project")
               return { isPython: arg.root !== "/frontend" };
+            if (name === "check-python") return {available: arg.python !== "/missing/python"};
+            if (name === "list-pythons" && window.holdPythons)
+              await new Promise(resolve => { window.finishPythons = resolve; });
             if (name === "list-pythons")
               return {
                 pythons: [
@@ -78,15 +81,21 @@ const { join } = require("node:path");
                   },
                 ],
               };
-            if (name === "choose-folder") {
+            if (name === "inspect-folder") {
               if (window.holdDialog)
                 return new Promise((resolve) => {
-                  window.resolveDialog = (value) => resolve({ path: value });
+                  window.resolveDialog = () => resolve({ folders: [] });
                 });
-              return { path: window.pickedFolder ?? null };
+              return { folders: arg.root.endsWith("/tests") ? ["checkout", "catalog"] : ["backend", "tests"] };
             }
-            if (name === "root") return { path };
+            if (name === "root" && path === "offline") throw Error("Offline");
+            if (name === "root" && path === "ssh") return {path:"", unsupported:true};
+            if (name === "root" && path === "remote-frontend") return {path:"/frontend",target:{key:"paired-ui",path:"/frontend"}};
+            if (name === "root") return path === "remote"
+              ? {path: "/project", target: {name:"Mini", path:"/project", key:"paired-1"}}
+              : {path};
             if (name === "run") {
+              if (arg.python === "/missing/python") return {missingPython: true};
               last = arg;
               calls.push(arg);
               return { token: 1 };
@@ -104,11 +113,15 @@ const { join } = require("node:path");
               window.finish({ results: [], code: null, log: "" });
               return { ok: true };
             }
+            if (name === "wait" && path === "/empty-suite")
+              return { results: [], code: 5, log: "no tests ran" };
+            if (name === "wait" && path === "/no-pytest")
+              return { results: [], code: 1, log: "ModuleNotFoundError: No module named 'pytest'" };
             if (name === "wait" && window.collectionError)
               return { results: [], code: 2, log: "error" };
             if (name === "wait")
               return {
-                results: (last.ids.length ? last.ids : ids).map((id) => [
+                results: (last.ids.length ? last.ids : (last.remote && window.pairedSuite) || ids).map((id) => [
                   id,
                   last.collect ? "ready" : (window.outcomes?.[id] ?? "failed"),
                   { file: path + "/" + id.split("::")[0], line: 42, column: 5 },
@@ -289,15 +302,21 @@ const { join } = require("node:path");
     assert.match(await page.locator("#hint").textContent(), /2/);
     await key("filter").fill("");
     assert.equal(await key("test-view").count(), 0);
+    await page.evaluate(() => { window.holdPythons = true; });
     await click("settings");
-    assert.equal(
-      await key("current").getAttribute("title"),
-      "Use current project folder",
-    );
+    assert.equal(await key("python").getAttribute("placeholder"), "Finding interpreters…");
+    assert.equal(await key("python-toggle").locator(".spinner").isVisible(), true);
+    const duringSearch = await key("root").boundingBox();
+    await page.evaluate(() => { window.holdPythons = false; window.finishPythons(); });
+    await page.waitForSelector('#python[aria-busy="false"]');
+    assert.deepEqual(await key("root").boundingBox(), duringSearch);
+    assert.match(await key("python").getAttribute("placeholder"), /^Auto/);
+    assert.equal(await key("python-toggle").locator(".spinner").isVisible(), false);
+    assert.equal(await key("root").getAttribute("placeholder"), "Auto · pytest discovery");
     const folderBox = await key("root").boundingBox();
     const autoBox = await key("autoDiscover").boundingBox();
     const pyBox = await key("python").boundingBox();
-    assert.ok(autoBox.y > folderBox.y && autoBox.y < pyBox.y);
+    assert.ok(pyBox.y < folderBox.y && folderBox.y < autoBox.y);
     assert.equal(await key("python-preset").count(), 0);
     assert.equal(await key("browse-python").count(), 0);
     await click("python-toggle");
@@ -342,34 +361,25 @@ const { join } = require("node:path");
     assert.equal(await page.locator(".combo-item").count(), 1);
     await key("python").fill("");
     await page.keyboard.press("Escape");
-    const browseBox = await key("browse-folder").boundingBox();
-    await page.evaluate(() => {
-      window.holdDialog = true;
-    });
+    await page.evaluate(() => { window.holdDialog = true; });
     await click("browse-folder");
+    assert.equal(await key("root-opt:tests").locator(".folder-count").textContent(), "4");
+    assert.equal(await key("browse-folder").getAttribute("aria-busy"), "false");
+    await click("root-opt:/");
     assert.equal(await key("browse-folder").getAttribute("aria-busy"), "true");
-    assert.equal(await key("browse-folder").locator(".spinner").count(), 1);
-    assert.equal(
-      await key("browse-folder").getAttribute("title"),
-      "Opening dialog…",
-    );
-    assert.equal(await key("python-toggle").isDisabled(), true);
-    await page.evaluate(() => {
-      window.holdDialog = false;
-      window.resolveDialog(null);
-    });
-    await page.waitForFunction(
-      () => !document.querySelector('[data-key="browse-folder"] .spinner'),
-    );
-    assert.equal(await key("root").inputValue(), "/project");
-    const resetBox = await key("current").boundingBox();
-    assert.ok(browseBox.x > folderBox.x && browseBox.x < resetBox.x);
-    assert.ok(resetBox.x > folderBox.x + folderBox.width);
-    assert.ok(
-      Math.abs(
-        resetBox.y + resetBox.height / 2 - folderBox.y - folderBox.height / 2,
-      ) < 1,
-    );
+    assert.equal(await key("browse-folder").locator(".spinner").isVisible(), true);
+    assert.equal(await key("python-toggle").isDisabled(), false);
+    await page.evaluate(() => { window.holdDialog = false; window.resolveDialog(); });
+    await page.waitForSelector('#root[aria-busy="false"]');
+    assert.deepEqual(await key("autoDiscover").boundingBox(), autoBox);
+    await key("root").fill("test_users");
+    await page.keyboard.press("Escape");
+    assert.equal(await key("root").inputValue(), "");
+    await click("root");
+    await key("root").fill("api");
+    assert.equal(await key("root-opt:tests/api").isVisible(), true);
+    await page.keyboard.press("Escape");
+    assert.equal(await key("root-menu").count(), 0);
     assert.equal(await page.locator("select").count(), 0);
     assert.equal(await page.locator(".settings-group").count(), 5);
     const disableBox = await key("disable-project").boundingBox();
@@ -418,7 +428,7 @@ const { join } = require("node:path");
     await key("python").fill("/sample/python");
     assert.equal(await key("python-menu").count(), 0);
     assert.equal(await key("python").inputValue(), "/sample/python");
-    assert.equal(await key("root").inputValue(), "/project");
+    assert.equal(await key("root").inputValue(), "");
     await page.evaluate(() => switchTo("/other"));
     await page.waitForFunction(
       () => calls.at(-1)?.root === "/other" && calls.at(-1).collect,
@@ -461,46 +471,43 @@ const { join } = require("node:path");
     await click("expand");
     assert.equal(await key("pick:test_many.py::test_249").isChecked(), true);
     await click("settings");
-    await page.evaluate(() => {
-      window.pickedFolder = "/project/backend";
-    });
     await click("browse-folder");
-    assert.equal(await key("root").inputValue(), "/project/backend");
+    await click("root-opt:/");
+    await click("root-opt:backend");
+    assert.equal(await key("root").inputValue(), "backend");
     await pick("language", "ru");
     await click("find");
     await pick("test-view", "flat");
     await page.reload();
     await click("settings");
     assert.equal(await key("find").getAttribute("title"), "Обновить");
-    assert.equal(await key("root").inputValue(), "/project/backend");
+    assert.equal(await key("root").inputValue(), "backend");
     assert.equal(await key("python").inputValue(), "/sample/python");
     await page.waitForSelector("#list");
     assert.deepEqual(
       await page.evaluate(() =>
-        calls.map((c) => [c.root, c.python, c.collect]),
+        calls.map((c) => [c.root, c.directory, c.python, c.collect]),
       ),
-      [["/project/backend", "/sample/python", true]],
+      [["/project", "backend", "/sample/python", true]],
     );
     assert.equal(
       await page.getByLabel("Вид списка тестов").getAttribute("data-value"),
       "flat",
     );
     await page.evaluate(() => switchTo("/other"));
-    assert.equal(await key("root").inputValue(), "/other");
+    assert.equal(await key("root").inputValue(), "");
     assert.equal(await key("find").getAttribute("title"), "Update");
     await page.waitForFunction(() => calls.at(-1)?.root === "/other");
     assert.equal(await key("test-view").getAttribute("data-value"), "tree");
     await page.evaluate(() => switchTo("/project"));
-    assert.equal(await key("root").inputValue(), "/project/backend");
-    assert.equal(
-      await key("current").getAttribute("title"),
-      "Использовать папку текущего проекта",
-    );
-    await click("current");
+    assert.equal(await key("root").inputValue(), "backend");
+    await click("browse-folder");
+    assert.match(await key("root-opt:.").textContent(), /Авто/);
+    await click("root-opt:.");
     assert.equal(await key("python").inputValue(), "/sample/python");
     await page.reload();
     await click("settings");
-    assert.equal(await key("root").inputValue(), "/project");
+    assert.equal(await key("root").inputValue(), "");
     await page.waitForSelector("#list");
     await click("autoDiscover");
     await page.reload();
@@ -698,13 +705,22 @@ const { join } = require("node:path");
     assert.equal(await key("pick:" + ids[0]).isChecked(), true);
     assert.equal(await outcome(ids[0]).textContent(), "○");
     const callsBeforeNonPy = await page.evaluate(() => calls.length);
+    for (const [workspace, title] of [
+      ["", "Open a project with tests"], ["offline", "Workspace unavailable"],
+      ["ssh", "Unsupported connection"], ["remote-frontend", "No Python project detected"],
+    ]) {
+      await page.evaluate(w => switchTo(w), workspace);
+      await page.getByText(title,{exact:true}).waitFor();
+      assert.equal(await key("settings").count(), 0);
+      assert.equal(await key("find").count(), 0);
+    }
     await page.evaluate(() => switchTo("/frontend"));
     await page.waitForSelector("#inactive");
     await page.waitForTimeout(350);
     assert.equal(await page.evaluate(() => calls.length), callsBeforeNonPy);
     assert.equal(
       await page.locator(".inactive-title").textContent(),
-      "Not a Python project",
+      "No Python project detected",
     );
     assert.equal(await key("find").count(), 0);
     assert.equal(await key("settings").count(), 0);
@@ -737,6 +753,52 @@ const { join } = require("node:path");
     );
     await click("enable-project");
     await page.waitForSelector("#list");
+    await page.evaluate(() => {
+      window.pairedSuite = ["tests/catalog/test_a.py::test_a", "tests/catalog/test_b.py::test_b", "tests/checkout/test_g.py::test_g"];
+      switchTo("remote");
+    });
+    await page.waitForFunction(() => calls.at(-1)?.remote === "paired-1");
+    assert.equal(await page.evaluate(() => calls.at(-1).root), "/project");
+    assert.equal(await page.locator("#execution-host").count(), 0);
+    if (!(await key("browse-folder").count())) await click("settings");
+    await click("browse-folder");
+    assert.equal(await key("root-opt:tests/catalog").locator(".folder-count").textContent(), "2");
+    assert.equal(await key("root-opt:tests/checkout").locator(".folder-count").textContent(), "1");
+    await click("root-opt:tests/catalog");
+    await page.waitForFunction(() => calls.at(-1)?.directory === "tests/catalog");
+    await click("browse-folder");
+    await click("root-opt:/");
+    await click("descend:tests");
+    await key("root-opt:tests/checkout").waitFor();
+    await click("root-opt:..");
+    await click("descend:tests");
+    await key("root-opt:tests/checkout").waitFor();
+    await key("root").fill("tests/checkout");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => calls.at(-1)?.directory === "tests/checkout");
+    assert.equal(await page.evaluate(() => calls.at(-1).remote), "paired-1");
+    await click("browse-folder");
+    assert.match(await key("root-opt:.").textContent(), /Auto.*pytest discovery/);
+    await click("root-opt:.");
+    await page.waitForFunction(() => calls.at(-1)?.remote === "paired-1" && calls.at(-1)?.directory === ".");
+    assert.equal(await key("root").getAttribute("placeholder"), "Auto · pytest discovery");
+    await key("python").fill("/missing/python");
+    await page.waitForSelector("#python-warning:not([hidden])");
+    assert.equal(await page.locator("#python-warning code").textContent(), "/missing/python");
+    await click("find");
+    await page.waitForSelector("#python-warning:not([hidden])");
+    assert.equal(await key("python").inputValue(), "/missing/python");
+    await click("python-auto");
+    assert.equal(await key("python").inputValue(), "");
+    assert.equal(await page.locator("#python-warning").isVisible(), false);
+    await page.evaluate(() => switchTo("/elsewhere"));
+    await page.waitForFunction(() => calls.at(-1)?.root === "/elsewhere");
+    assert.equal(await page.evaluate(() => calls.at(-1).remote), null);
+    await page.evaluate(() => switchTo("/empty-suite"));
+    await page.getByText("No tests found", {exact:true}).waitFor();
+    await page.evaluate(() => switchTo("/no-pytest"));
+    await page.getByText("pytest unavailable", {exact:true}).waitFor();
+    assert.equal(await key("settings").isVisible(), true);
     assert.deepEqual(errors, []);
     console.log(
       "PASS hover, keyboard, open, run, retry, selection, filter, locale, project switch, width, continuous scroll, project persistence, branch persistence, saved checkboxes, persistent results, clear results",
