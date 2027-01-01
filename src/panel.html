@@ -903,6 +903,7 @@
           { timeoutMs: 30000 },
         );
       }
+      if (r.failure && !collect) throw Error(r.failure);
       if (r.missingPython) {
         if (owner === workspace && path === state.root) {
           missingPython = true;
@@ -929,7 +930,7 @@
         : failed
           ? "error:" + r.code
           : "found:" + merged.length;
-      const output = failed || (remote && !collect) ? r.log : "";
+      const output = failed ? r.log : "";
       cache.set(suite, { rows: merged, log: output, note: message });
       if (workspace !== owner || state.root !== path) return;
       // A partial run or failed collection cannot establish that a test was removed.

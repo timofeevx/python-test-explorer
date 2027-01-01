@@ -51,7 +51,9 @@ export function command(
   python: string,
   args: string[],
   tag: string,
+  lang = "en",
 ) {
+  const collect = args.includes("--collect-only");
   const reporter = `
 import gzip, base64
 batch = []
@@ -59,7 +61,7 @@ seq = 0
 def flush():
     global seq
     payload = base64.b64encode(gzip.compress(json.dumps(batch).encode())).decode()
-    print(chr(10)+"${tag}"+str(seq)+":"+payload, flush=True)
+    os.write(${collect ? 1 : 3}, (chr(10)+"${tag}"+str(seq)+":"+payload+chr(10)).encode())
     seq += 1
     batch.clear()
 def send(key, status, location=None, timing=None):
@@ -77,9 +79,27 @@ if [[ ! -f "$exe" || ! -x "$exe" ]]; then printf '\\n${tag}missing:1\\n'; exit 1
 if [[ -x .venv/bin/python ]]; then py=(.venv/bin/python)
 elif [[ -f pyproject.toml ]] && command -v uv >/dev/null; then py=(uv run --no-sync python)
 else py=(python3); fi`;
+  const invoke = `"${"${py[@]}"}" -u -c ${quote(code)} ${args.map(quote).join(" ")} </dev/null`;
+  // Only the private control terminal carries progress frames. The visible
+  // terminal reads a one-shot FIFO, so its scrollback survives worker cleanup.
+  const live = `
+dir=$(/usr/bin/mktemp -d /tmp/orca-pytest.XXXXXXXX) || exit 2
+trap '/bin/unlink "$dir/out" 2>/dev/null; /bin/rmdir "$dir"' EXIT
+/usr/bin/mkfifo "$dir/out" || exit 2
+printf '\\n${tag}output:%s\\n' "$dir/out"
+{
+  /bin/unlink "$dir/out"
+  /bin/rmdir "$dir"
+  trap - EXIT
+  printf 'pytest · %s\\n\\n' "$PWD"
+  ${invoke}
+  status=$?
+  printf '\\npytest · ${lang === "ru" ? "код выхода" : "exit code"} %s\\n' "$status"
+  exit "$status"
+} 3>&1 >"$dir/out" 2>&1`;
   const shell = `cd -- ${quote(root)} || exit 2
 ${runner}
-exec "${"${py[@]}"}" -u -c ${quote(code)} ${args.map(quote).join(" ")} </dev/null`;
+${collect ? "exec " + invoke : live}`;
   const data = gzipSync(shell).toString("base64");
   if (data.length > 96000) throw Error("Selection too large for Orca terminal");
   return `printf %s '${data}' | /usr/bin/base64 -D | gzip -dc | /bin/bash; printf '\\n${tag}exit:%s\\n' "$?"`;
@@ -92,6 +112,8 @@ export async function runRemote(
   args: string[],
   signal: AbortSignal,
   progress: (running: string[], completed: any[]) => void,
+  lang = "en",
+  onOutput?: (handle: string, focused: boolean) => void,
 ) {
   const tag = "PTE" + randomUUID().replaceAll("-", "");
   const { env, id } = target;
@@ -102,13 +124,14 @@ export async function runRemote(
     "--worktree",
     "id:" + id,
     "--title",
-    "pytest",
+    "pytest events",
     "--command",
-    command(root, python, args, tag),
+    command(root, python, args, tag, lang),
   );
   const handle = ["--terminal", terminal.handle];
   const rows = new Map<string, any[]>(),
     running = new Set<string>();
+  let outputOpened = false;
   let cursor = "",
     seq = 0,
     log = "",
@@ -134,12 +157,45 @@ export async function runRemote(
           continue;
         }
         const [index, data] = line.slice(tag.length).split(":");
+        if (index === "output") {
+          if (outputOpened || signal.aborted) continue;
+          if (!/^\/tmp\/orca-pytest\.[a-zA-Z0-9]{8}\/out$/.test(data))
+            throw Error("Invalid pytest output pipe");
+          const { terminal: tab } = await cli(
+            env,
+            "terminal",
+            "create",
+            "--worktree",
+            "id:" + id,
+            "--title",
+            "pytest",
+            "--command",
+            `LC_ALL=C /usr/bin/tr -d '\\000-\\010\\013-\\037\\177' < ${quote(data)}`,
+          );
+          outputOpened = true;
+          const focus = await cli(
+            env,
+            "terminal",
+            "switch",
+            "--terminal",
+            tab.handle,
+          ).then(
+            (r) => Boolean(r.focus?.navigated),
+            () => false,
+          );
+          onOutput?.(tab.handle, focus);
+          continue;
+        }
         if (index === "missing") return { missingPython: true };
         if (index === "exit" && /^\d+$/.test(data)) {
           const code = Number(data);
           if (!seq && !code) throw Error("Missing pytest events");
           if (completed.length) progress([...running], completed);
-          return { code, results: [...rows.values()], log };
+          return {
+            code,
+            results: [...rows.values()],
+            log: outputOpened ? "" : log,
+          };
         }
         if (Number(index) < seq) continue;
         if (Number(index) !== seq)

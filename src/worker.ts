@@ -412,7 +412,7 @@ export default function activate(orca: OrcaWorkerApi) {
       active={kill(){controller.abort();return true}}
       job=runRemote(target,root,python,flags,controller.signal,(running,completed)=>{
         orca.panels.post('pytest.progress',{token,running,completed} as any)
-      }).catch(e=>({results:[],code:2,log:String(e)})).finally(()=>{active=null})
+      },lang).catch(e=>({results:[],code:2,log:String(e),failure:controller.signal.aborted?"":String(e)})).finally(()=>{active=null})
       return {token}
     }
     const local=await current()

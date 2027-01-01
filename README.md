@@ -6,7 +6,11 @@ Discover and run pytest tests, then review failures from the **Orca** sidebar on
   <img src="docs/preview.png" alt="Python Test Explorer with a test tree and results" width="340" />
 </p>
 
-## What's new in 0.15.0
+## What's new in 0.15.1
+
+Remote runs now show live output in a dedicated **pytest** tab that stays open after completion, just like local runs. The sidebar keeps the test tree and status indicators. The 12,000-character limit on remote run output is gone. Terminal scrollback is managed by Orca.
+
+### Added in 0.15.0
 
 - **Paired Macs.** Switch to a remote Git worktree in Orca to use its files, Python environments and pytest installation automatically.
 - **Tests directory.** Pick a directory with discovered tests in one click, see test counts, or browse other folders inside the workspace.
@@ -40,7 +44,7 @@ Install the plugin on the Mac where you use the sidebar. Pair the other Mac in O
 
 The plugin matches the active workspace ID against local workspaces first. For a paired worktree it requires a unique ID match and verifies the destination before running. Direct SSH workspaces are unsupported. If the paired Mac is unavailable, restore the connection and choose **Retry**. The plugin never falls back to running remote tests locally.
 
-Remote jobs use a dedicated Orca terminal. The panel reads progress and keeps the last 12,000 characters of output for display. It closes the terminal when the job finishes or you stop it. If the connection drops, check the terminal on the paired Mac before retrying.
+A run opens a **pytest** terminal tab with live output and the exit code. The tab stays open after the run. Orca’s terminal scrollback limit applies. Test status events travel separately, so the sidebar stays focused on the test tree. Collection runs in the background. If the connection drops, check the terminal on the paired Mac before retrying.
 
 ## Settings
 
@@ -83,7 +87,7 @@ Use `orca plugin install .` to install a local build. To test the panel with a s
 node tests/browser.cjs
 ```
 
-To exercise the terminal transport, use Node.js with TypeScript support and pass the absolute path of a local Orca Git worktree with pytest in its `.venv`. The smoke test creates a disposable suite in a temporary directory and checks collection, selective execution and cancellation.
+To exercise the terminal transport, use Node.js with TypeScript support and pass the absolute path of a local Orca Git worktree with pytest in its `.venv`. The smoke test creates a disposable suite in a temporary directory and checks collection, selective execution, live output, retained terminal history and cancellation.
 
 ```sh
 node tests/terminal.mjs /absolute/path/to/worktree
